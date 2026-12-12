@@ -1,6 +1,6 @@
 /* 日程日历 · Service Worker
    目标：装到 iPhone 主屏 / 电脑桌面后能快速打开，断网也能看已有内容。 */
-const VERSION = 'v6';
+const VERSION = 'v7';
 const CACHE = 'sched-' + VERSION;
 const SHELL = [
   '/',
@@ -49,7 +49,7 @@ self.addEventListener('fetch', (event) => {
   // 打开页面：网络优先，断网回退缓存
   if (req.mode === 'navigate') {
     event.respondWith(
-      fetch(req)
+      fetch(req, { cache: 'reload' })
         .then((res) => {
           const copy = res.clone();
           caches.open(CACHE).then((c) => c.put('/index.html', copy)).catch(() => {});
@@ -60,9 +60,9 @@ self.addEventListener('fetch', (event) => {
     return;
   }
 
-  // 静态文件：网络优先，拿不到再退回缓存（这样一改版就立刻生效，不会新旧混着跑）
+  // 静态文件：网络优先（绕过 HTTP 缓存），拿不到再退回缓存
   event.respondWith(
-    fetch(req)
+    fetch(req, { cache: 'reload' })
       .then((res) => {
         if (res && res.ok) {
           const copy = res.clone();
