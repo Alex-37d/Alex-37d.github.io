@@ -1428,8 +1428,6 @@ function openEditor(prefill) {
   $('#fId').value = task ? task.id : '';
   $('#fTitle').value = task ? task.title : (p.title || '');
   $('#fDate').value = task ? task.date : (p.date || state.selected);
-  $('#fTime').value = task ? task.time || '' : (p.time || '');
-  $('#fEnd').value = task ? task.end || '' : (p.end || '');
   setSlot(task ? slotOf(task) : (p.slot || (p.time ? slotOf({ time: p.time }) : (review ? 'am' : 'day'))));
   const pri = task ? task.priority : 1;
   $$('#fPri input').forEach((r) => { r.checked = Number(r.value) === pri; });
@@ -1458,19 +1456,16 @@ function syncRepeatUi() {
 function syncSlotHint() {
   const box = $('#slotHint');
   if (!box) return;
-  const t = $('#fTime').value;
   const s = currentSlot();
   if ($('#taskDlg').classList.contains('review')) {
     box.textContent = '会放进月历格子的「' + RV_NAME[s] + '」那一格。';
     syncFreeHint();
     return;
   }
-  if (t) {
-    box.textContent = '会放进月历格子的「' + SLOT_CN[slotOf({ time: t })] + '」那一格。';
-  } else if (s === 'day') {
-    box.textContent = '没写时间，算全天，圆点显示在日期右边。';
+  if (s === 'day') {
+    box.textContent = '算全天，圆点显示在日期右边。';
   } else {
-    box.textContent = '会放进月历格子的「' + SLOT_CN[s] + '」那一格（不用填具体几点）。';
+    box.textContent = '会放进月历格子的「' + SLOT_CN[s] + '」那一格。';
   }
   syncFreeHint();
 }
@@ -1512,21 +1507,9 @@ function setSlot(s) {
   if (r) r.checked = true;
   syncSlotHint();
 }
-/* 选了时间段但和已填的时间对不上，就把时间清掉，保持两边一致 */
+/* 换了时间段，提示跟着变 */
 function slotPicked() {
-  const s = currentSlot();
-  const t = $('#fTime').value;
-  if (s === 'day' || (t && slotOf({ time: t }) !== s)) {
-    $('#fTime').value = '';
-    $('#fEnd').value = '';
-  }
   syncSlotHint();
-}
-/* 手动改了时间，时间段跟着时间走 */
-function timeChanged() {
-  const t = $('#fTime').value;
-  if (t) setSlot(slotOf({ time: t }));
-  else syncSlotHint();
 }
 
 function renderCatChooser(selected) {
@@ -1558,9 +1541,10 @@ function collectForm() {
     title: $('#fTitle').value.trim() || '未命名',
     notes: $('#fNote').value,
     date: $('#fDate').value || todayISO(),
-    time: review ? '' : $('#fTime').value,
+    // 「具体几点」已经去掉了：编辑老任务时把原来填的时间留着，别弄丢
+    time: review ? '' : (old ? old.time || '' : ''),
     slot: currentSlot(),
-    end: review ? '' : $('#fEnd').value,
+    end: review ? '' : (old ? old.end || '' : ''),
     category: catInput ? catInput.value : (old ? old.category : (store.settings.lastCat || 'self')),
     priority: review ? 1 : (Number(($('#fPri input:checked') || {}).value) || 0),
     repeat: review ? { freq: 'none', interval: 1, until: '' } : { freq, interval: Number($('#fRepInt').value) || 1, until: freq === 'none' ? '' : ($('#fRepUntil').value || '') },
@@ -2349,8 +2333,6 @@ function bindEvents() {
     $('#quickText').focus();
     toast('已添加：' + task.title, '撤销', () => { store.remove(task.id); pushDelete(task.id); render(); }, 5000);
   });
-  $('#fTime').addEventListener('input', timeChanged);
-  $('#fTime').addEventListener('change', timeChanged);
   $('#fSlot').addEventListener('change', slotPicked);
   $('#fDate').addEventListener('input', syncSlotHint);
   $('#fDate').addEventListener('change', syncSlotHint);
