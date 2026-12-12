@@ -1633,11 +1633,24 @@ function bindEvents() {
     render();
   });
 
-  // 面板里的输入框就是「新建」入口
+  // 面板里的输入框就是「新建」入口：回车＝快速加一条，右边的加号＝打开完整新建窗口
   $('#quickAdd').addEventListener('submit', (e) => {
     e.preventDefault();
     const raw = $('#quickText').value.trim();
-    if (!raw) { $('#quickText').focus(); return; }
+    // 点右边的加号：把已经打好的字带进完整窗口，日期用选中的那天
+    if (e.submitter && e.submitter.id === 'quickMore') {
+      let text = raw, time = '';
+      const mm = raw.match(/^(\d{1,2})[:：](\d{2})\s+/);
+      if (mm && raw.length > mm[0].length && Number(mm[1]) <= 23 && Number(mm[2]) <= 59) {
+        time = pad(Number(mm[1])) + ':' + mm[2];
+        text = raw.slice(mm[0].length).trim();
+      }
+      $('#quickText').value = '';
+      closePanel();
+      openEditor({ date: state.selected, title: text, time });
+      return;
+    }
+    if (!raw) { openEditor({ date: state.selected }); return; }
     // 开头写 8:30 或 08：30 时，直接当作开始时间
     let text = raw, time = '';
     const m = raw.match(/^(\d{1,2})[:：](\d{2})\s+/);
