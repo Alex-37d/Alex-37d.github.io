@@ -450,29 +450,30 @@ function renderMonth() {
     head.appendChild(allday);
     cell.appendChild(head);
 
-    // 早 / 午 / 晚 三段：线1 左边中间→右上角，线2 左下角→右边中点
+    // 早 / 午 / 晚 三段面积正好相等：斜率 2/3
+    // 线1 (0,66.7)→(100,0)，线2 (0,100)→(100,33.3)
     const bands = el('div', 'bands');
     bands.innerHTML = '<svg class="slv" viewBox="0 0 100 100" preserveAspectRatio="none" aria-hidden="true">'
-      + '<line x1="0" y1="55" x2="100" y2="0"></line>'
-      + '<line x1="0" y1="100" x2="100" y2="46"></line>'
+      + '<line x1="0" y1="66.7" x2="100" y2="0"></line>'
+      + '<line x1="0" y1="100" x2="100" y2="33.3"></line>'
       + '</svg>';
-    // 圆点也用同一套百分比坐标，沿着斜线的斜率排：每多一个点就往右上挪一格
-    const lineA = (x) => 55 - 0.55 * x;
-    const lineB = (x) => 100 - 0.54 * x;
-    const layDots = (arr, yAt) => {
+    // 圆点按各区域的中心放，同一组里顺着斜线的斜率错开
+    const STEP_X = 11;
+    const STEP_Y = 7.3;
+    const layDots = (arr, cx, cy) => {
       const list = arr.slice(0, 3);
       list.forEach((o, i) => {
-        const x = 58 + (i - (list.length - 1) / 2) * 12;
+        const n = i - (list.length - 1) / 2;
         const dot = el('i', o.done ? 'dn' : '');
-        dot.style.left = x + '%';
-        dot.style.top = yAt(x) + '%';
+        dot.style.left = (cx + n * STEP_X) + '%';
+        dot.style.top = (cy - n * STEP_Y) + '%';
         dot.style.setProperty('--dc', store.cat(o.category).color);
         bands.appendChild(dot);
       });
     };
-    layDots(slots.am, (x) => Math.max(5, lineA(x) - 9));
-    layDots(slots.pm, (x) => (lineA(x) + lineB(x)) / 2);
-    layDots(slots.ev, (x) => Math.min(95, lineB(x) + 9));
+    layDots(slots.am, 34, 22);
+    layDots(slots.pm, 50, 50);
+    layDots(slots.ev, 66, 78);
     cell.appendChild(bands);
     if (list.length) {
       cell.title = list.map((o) => (o.task.time ? o.task.time + '　' : '') + o.title).join('\n');
