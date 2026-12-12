@@ -525,23 +525,37 @@ function planDots(cw, ch, nb, band, n) {
       if (s > 0) cand.push({ x, y, s });
     }
   }
-  cand.sort((a, b) => b.s - a.s);
+  /* 分数一样时偏向每一段的视觉中心，别贴着格子边跑 */
+  const tc = band === 'am' ? { x: 0.48 * cw, y: 0.20 * ch }
+    : band === 'pm' ? { x: 0.50 * cw, y: 0.50 * ch }
+      : { x: 0.56 * cw, y: 0.82 * ch };
+  for (const p of cand) p.s2 = p.s - 0.25 * Math.hypot(p.x - tc.x, p.y - tc.y);
+  cand.sort((a, b) => b.s2 - a.s2);
 
-  /* 同一段有好几个点时，围着最好的位置按 8 字形散开；挤不下就把间距收小 */
-  let picked = [];
-  for (const gap of [2 * R + 4, 2 * R + 2, 2 * R + 1, 1]) {
-    picked = [];
-    for (const p of cand) {
-      if (picked.length >= n) break;
-      if (picked.every((q) => Math.hypot(q.x - p.x, q.y - p.y) >= gap)) picked.push(p);
-    }
-    if (picked.length >= n) break;
-  }
-  if (!picked.length) {
+  const anchor = cand[0];
+  if (!anchor) {
     // 实在放不下（格子太窄）：退回到这一段的正中附近
-    picked.push({ x: cw * 0.5, y: band === 'am' ? ch * 0.22 : band === 'pm' ? ch * 0.5 : ch * 0.8 });
+    const plan = [{ left: tc.x / cw * 100, top: tc.y / ch * 100 }];
+    dotPlanCache.set(key, plan);
+    return plan;
   }
-  const plan = picked.slice(0, n).map((p) => ({ left: p.x / cw * 100, top: p.y / ch * 100 }));
+
+  /* 几个点排成一小串，方向沿着分界线，这样每个点离线的距离都一样 */
+  const ux = 1 / norm;
+  const uy = -k / norm;
+  const step = 2 * R + 3;
+  const plan = [];
+  for (let i = 0; i < n; i++) {
+    const off = (i - (n - 1) / 2) * step;
+    let px = anchor.x;
+    let py = anchor.y;
+    for (let t = 1; t > 0.05; t -= 0.1) {
+      const x = anchor.x + ux * off * t;
+      const y = anchor.y + uy * off * t;
+      if (score(x, y) > 0) { px = x; py = y; break; }
+    }
+    plan.push({ left: px / cw * 100, top: py / ch * 100 });
+  }
   dotPlanCache.set(key, plan);
   return plan;
 }
