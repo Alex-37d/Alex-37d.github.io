@@ -1307,6 +1307,7 @@ function syncSlotHint() {
   const s = currentSlot();
   if ($('#taskDlg').classList.contains('review')) {
     box.textContent = '会放进月历格子的「' + RV_NAME[s] + '」那一格。';
+    syncFreeHint();
     return;
   }
   if (t) {
@@ -1316,6 +1317,33 @@ function syncSlotHint() {
   } else {
     box.textContent = '会放进月历格子的「' + SLOT_CN[s] + '」那一格（不用填具体几点）。';
   }
+  syncFreeHint();
+}
+
+/** 时间段下面那一行：这一天这一格可自由利用的时间，已经填过多少 */
+function syncFreeHint() {
+  const box = $('#freeHint');
+  if (!box) return;
+  const ds = $('#fDate').value;
+  if ($('#taskDlg').classList.contains('review') || !/^\d{4}-\d{2}-\d{2}$/.test(ds)) {
+    box.hidden = true;
+    return;
+  }
+  const note = dayNoteOf(ds);
+  const val = (k) => String(note[k] || '').trim();
+  const s = currentSlot();
+  if (s === 'day') {
+    const parts = FREE_KEYS.filter((p) => val(p[0])).map((p) => p[1] + ' ' + val(p[0]));
+    if (!parts.length) { box.hidden = true; return; }
+    box.textContent = '这天可自由利用：' + parts.join(' · ');
+    box.hidden = false;
+    return;
+  }
+  const v = val(s);
+  box.textContent = v
+    ? '这天' + SLOT_CN[s] + '可自由利用：' + v
+    : '这天' + SLOT_CN[s] + '还没填可自由利用的时间';
+  box.hidden = false;
 }
 
 /** 当前选中的时间段：am / pm / ev / day */
@@ -2133,6 +2161,8 @@ function bindEvents() {
   $('#fTime').addEventListener('input', timeChanged);
   $('#fTime').addEventListener('change', timeChanged);
   $('#fSlot').addEventListener('change', slotPicked);
+  $('#fDate').addEventListener('input', syncSlotHint);
+  $('#fDate').addEventListener('change', syncSlotHint);
   $('#panelClose').onclick = closePanel;
   $('#panelGrab').onclick = closePanel;
   $('#scrim').onclick = closePanel;
