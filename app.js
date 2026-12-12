@@ -498,7 +498,6 @@ function planDots(cw, ch, nb, band, n) {
   if (hit) return hit;
 
   const R = cw < 62 ? 2.5 : 3;   // 圆点半径（跟 CSS 里的 5px / 6px 对上）
-  const M = 2;                   // 额外留白
   const k = 0.6 * ch / cw;       // 斜线斜率（像素空间）
   const norm = Math.sqrt(1 + k * k);
   const lineB = (x) => 0.6 * ch * (1 - x / cw);        // 早上 / 下午 的分界
@@ -508,34 +507,41 @@ function planDots(cw, ch, nb, band, n) {
     const dy = Math.max(nb.t - y, 0, y - nb.b);
     return Math.sqrt(dx * dx + dy * dy);
   };
+  /* 打分 = 到这个圆点「最近障碍」的距离：分界线、日期数字、格子四边都算 */
   const score = (x, y) => {
-    if (x < R + M || x > cw - R - M || y < R + M || y > ch - R - M) return -1e9;
+    const dEdge = Math.min(x - R, cw - x - R, y - R, ch - y - R);
+    if (dEdge <= 0) return -1e9;
     let d;
     if (band === 'am') d = lineB(x) - y;
     else if (band === 'pm') d = Math.min(y - lineB(x), lineA(x) - y);
     else d = y - lineA(x);
-    return Math.min(d / norm, dNum(x, y) - R - M);
+    return Math.min(d / norm, dNum(x, y) - R, dEdge);
   };
 
   const cand = [];
-  for (let y = R + M; y <= ch - R - M; y += 1) {
-    for (let x = R + M; x <= cw - R - M; x += 1) {
+  for (let y = R; y <= ch - R; y += 1) {
+    for (let x = R; x <= cw - R; x += 1) {
       const s = score(x, y);
       if (s > 0) cand.push({ x, y, s });
     }
   }
   cand.sort((a, b) => b.s - a.s);
-  const picked = [];
-  const gap = 2 * R + 3;
-  for (const p of cand) {
+
+  /* 同一段有好几个点时，围着最好的位置按 8 字形散开；挤不下就把间距收小 */
+  let picked = [];
+  for (const gap of [2 * R + 4, 2 * R + 2, 2 * R + 1, 1]) {
+    picked = [];
+    for (const p of cand) {
+      if (picked.length >= n) break;
+      if (picked.every((q) => Math.hypot(q.x - p.x, q.y - p.y) >= gap)) picked.push(p);
+    }
     if (picked.length >= n) break;
-    if (picked.every((q) => Math.hypot(q.x - p.x, q.y - p.y) >= gap)) picked.push(p);
   }
   if (!picked.length) {
-    // 实在放不下（格子太窄）：退回到整段连中点附近
+    // 实在放不下（格子太窄）：退回到这一段的正中附近
     picked.push({ x: cw * 0.5, y: band === 'am' ? ch * 0.22 : band === 'pm' ? ch * 0.5 : ch * 0.8 });
   }
-  const plan = picked.map((p) => ({ left: p.x / cw * 100, top: p.y / ch * 100 }));
+  const plan = picked.slice(0, n).map((p) => ({ left: p.x / cw * 100, top: p.y / ch * 100 }));
   dotPlanCache.set(key, plan);
   return plan;
 }
