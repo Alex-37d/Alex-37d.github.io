@@ -1711,7 +1711,9 @@ function bindEvents() {
       if (r.needConfirm) return cloudMsg('注册成功，但要去邮箱点一下确认链接，回来再点「登录并同步」。');
       await finishCloudLogin();
       cloudMsg('注册成功，已登录，数据已对齐');
-    } catch (e) { cloudMsg('注册失败：' + (e.message || e)); }
+    } catch (e) {
+      cloudMsg((e && e.net ? '注册失败：连不上云端，' + e.message : '注册失败：' + (e.message || e)));
+    }
   };
   $('#cloudSignIn').onclick = async () => {
     saveCloudFields();
@@ -1719,12 +1721,28 @@ function bindEvents() {
     const pwd = $('#cloudPwd').value;
     if (!cloudOn()) return cloudMsg('先把项目地址和公钥填上');
     if (!email || !pwd) return cloudMsg('填一下邮箱和密码');
-    cloudMsg('正在登录…');
+    cloudMsg('正在登录…（第一次连可能慢，最多等 30 秒）');
+    const t0 = Date.now();
     try {
       await SB.signIn(email, pwd);
       await finishCloudLogin();
-      cloudMsg('已登录，数据已对齐');
-    } catch (e) { cloudMsg('登录失败：' + (e.message || e)); }
+      cloudMsg('已登录，数据已对齐（' + ((Date.now() - t0) / 1000).toFixed(1) + ' 秒）');
+    } catch (e) {
+      if (e && e.net) {
+        cloudMsg('连不上云端：' + e.message + '。多半是当前网络（4G/流量）到 supabase.co 不通，先连 Wi-Fi 再试，或点下面「测试连接」看耗时。');
+      } else {
+        cloudMsg('登录失败：' + (e.message || e));
+      }
+    }
+  };
+  $('#cloudTest').onclick = async () => {
+    saveCloudFields();
+    if (!cloudOn()) return cloudMsg('先把项目地址和公钥填上');
+    cloudMsg('正在测试连接…');
+    const r = await SB.probe();
+    if (r.ok) cloudMsg('连接正常，耗时 ' + (r.ms / 1000).toFixed(1) + ' 秒。再点「登录并同步」就行。');
+    else if (r.net) cloudMsg('连不上：' + r.error + '（等了 ' + (r.ms / 1000).toFixed(0) + ' 秒）。这个网络到 supabase.co 不通，换个网络试试，比如手机连 Wi-Fi。');
+    else cloudMsg('地址或公钥不对：' + r.error);
   };
   $('#cloudOut').onclick = () => {
     SB.signOut();

@@ -63,6 +63,17 @@
   }
 
   /* ---------- 底层请求 ---------- */
+  const DEF_TIMEOUT = 30000;
+
+  /* 网络层的失败（超时 / 断网 / 被墙）单独标出来，好给用户看得懂的话 */
+  function netError(err, sec) {
+    const aborted = err && (err.name === 'AbortError' || err.name === 'TimeoutError');
+    const e = new Error(aborted ? `等了 ${sec} 秒没有任何回应` : '请求发不出去（' + ((err && err.message) || err) + '）');
+    e.net = true;
+    e.aborted = !!aborted;
+    return e;
+  }
+
   async function call(path, opts) {
     const o = opts || {};
     const c = cfg();
@@ -74,15 +85,31 @@
     }, o.headers || {});
     if (o.token) headers.Authorization = 'Bearer ' + o.token;
 
-    const res = await fetch(c.url + path, {
-      method: o.method || 'GET',
-      headers,
-      body: o.body == null ? undefined : JSON.stringify(o.body),
-      cache: 'no-store',
-      signal: AbortSignal.timeout(o.timeout || 15000)
-    });
+    const ms = o.timeout || DEF_TIMEOUT;
+    const t0 = Date.now();
+    let res;
+    try {
+      res = await fetch(c.url + path, {
+        method: o.method || 'GET',
+        headers,
+        body: o.body == null ? undefined : JSON.stringify(o.body),
+        cache: 'no-store',
+        signal: AbortSignal.timeout(ms)
+      });
+    } catch (err) {
+      const e = netError(err, Math.round(ms / 1000));
+      e.ms = Date.now() - t0;
+      throw e;
+    }
 
-    const text = await res.text();
+    let text = '';
+    try {
+      text = await res.text();
+    } catch (err) {
+      const e = netError(err, Math.round(ms / 1000));
+      e.ms = Date.now() - t0;
+      throw e;
+    }
     let data = null;
     if (text) { try { data = JSON.parse(text); } catch (_) { data = text; } }
 
@@ -128,14 +155,33 @@
 
   /* ---------- 账号 ---------- */
   async function signIn(email, password) {
-    const j = await call('/auth/v1/token?grant_type=password', {
-      method: 'POST',
-      body: { email: String(email || '').trim(), password: String(password || '') }
-    });
-    const s = normSession(j);
-    if (!s) throw new Error('登录失败：没有拿到会话');
-    writeSession(s);
-    return s;
+    const body = { email: String(email || '').trim(), password: String(password || '') };
+    let last = null;
+    /* 手机网络第一次连可能握手很慢：失败一次再试一次，别让用户白点 */
+    for (let i = 0; i < 2; i++) {
+      try {
+        const j = await call('/auth/v1/token?grant_type=password', { method: 'POST', body });
+        const s = normSession(j);
+        if (!s) throw new Error('登录失败：没有拿到会话');
+        writeSession(s);
+        return s;
+      } catch (err) {
+        last = err;
+        if (!err || !err.net) throw err;
+      }
+    }
+    throw last;
+  }
+
+  /* 测一下这个地址现在通不通、要多久 —— 面板上的「测试连接」用 */
+  async function probe() {
+    const t0 = Date.now();
+    try {
+      await call('/auth/v1/health', { timeout: 20000 });
+      return { ok: true, ms: Date.now() - t0 };
+    } catch (err) {
+      return { ok: false, ms: Date.now() - t0, net: !!(err && err.net), error: (err && err.message) || String(err) };
+    }
   }
 
   async function signUp(email, password) {
@@ -173,6 +219,7 @@
     ready,
     refresh,
     rest,
+    probe,
     whoami,
     user: whoami
   };
