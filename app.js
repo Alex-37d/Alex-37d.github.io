@@ -253,7 +253,7 @@ const taskPillName = (t) => (isReview(t) ? RV_SHORT[slotOf(t)] : store.cat(t.cat
    存成一条 kind=daynote 的隐藏记录，这样能跟着云端同步，也不会出现在任务列表里 */
 const FREE_KEYS = [['am', '上午'], ['pm', '下午'], ['ev', '晚上']];
 /** 每段的默认起止（只有需要「从几点到几点」时才用得到） */
-const SLOT_SPAN = { am: ['07:30', '11:55'], pm: ['13:20', '17:55'], ev: ['18:30', '22:30'] };
+const SLOT_SPAN = { am: ['07:40', '11:40'], pm: ['13:20', '17:20'], ev: ['18:40', '22:20'] };
 function toMin(t) {
   const m = /^(\d{1,2}):(\d{2})$/.exec(String(t || '').trim());
   return m ? Number(m[1]) * 60 + Number(m[2]) : -1;
@@ -957,63 +957,82 @@ function panelDayFree(ds) {
     const key = pair[0];
     const label = pair[1];
     const raw = String(note[key] || '').trim();
-    const r = rangeOf(raw);
+    let r = rangeOf(raw);
     // 以前手打的「3」「3 小时」：按这一段的起点换算成时间段，顺手存回去
-    let s0 = r ? r.s : '';
-    let e0 = r ? r.e : '';
-    if (!s0) {
+    if (!r && raw) {
       const mins = legacyMinutes(raw);
       if (mins > 0) {
         const a = toMin(SLOT_SPAN[key][0]);
         const b = Math.min(toMin(SLOT_SPAN[key][1]), a + mins);
-        s0 = hhmm(a);
-        e0 = hhmm(b);
-        saveDayNote(ds, key, s0 + '-' + e0);
+        r = rangeOf(hhmm(a) + '-' + hhmm(b));
+        if (r) saveDayNote(ds, key, r.s + '-' + r.e);
       }
     }
+    // 只保留 20 分钟一档（老数据里的 :30 / :50 也归到最近的 20 分）
+    if (r) {
+      const s2 = hhmm(toMin(r.s));
+      const e2 = hhmm(toMin(r.e));
+      if (s2 !== r.s || e2 !== r.e) {
+        const fixed = toMin(e2) > toMin(s2) ? { s: s2, e: e2, min: toMin(e2) - toMin(s2) } : null;
+        r = fixed;
+        if (fixed) saveDayNote(ds, key, fixed.s + '-' + fixed.e);
+      }
+    }
+
     const row = el('div', 'dfrow');
     row.appendChild(el('span', 'dfl', label));
     const timeBox = el('div', 'dftime');
-    const mkTime = (aria, val) => {
-      const inp = document.createElement('input');
-      inp.type = 'time';
-      inp.step = '1200';
-      inp.value = val;
-      inp.setAttribute('aria-label', label + aria);
-      return inp;
+    // 分钟只有 00 / 20 / 40 三档，所以不用系统的时间弹窗（它什么都列）
+    const mkHour = (val, aria) => {
+      const s = document.createElement('select');
+      s.className = 'dfs';
+      s.setAttribute('aria-label', label + aria + '的小时');
+      s.appendChild(new Option('--', ''));
+      for (let h = 0; h < 24; h++) {
+        const v = String(h).padStart(2, '0');
+        s.appendChild(new Option(v, v));
+      }
+      s.value = val ? val.slice(0, 2) : '';
+      return s;
     };
-    const from = mkTime('可自由利用的起始时间', s0);
-    const to = mkTime('可自由利用的结束时间', e0);
-    timeBox.appendChild(from);
+    const mkMin = (val, aria) => {
+      const s = document.createElement('select');
+      s.className = 'dfs dfsm';
+      s.setAttribute('aria-label', label + aria + '的分钟');
+      s.appendChild(new Option('--', ''));
+      for (const v of ['00', '20', '40']) s.appendChild(new Option(v, v));
+      s.value = val ? val.slice(3, 5) : '';
+      return s;
+    };
+    const a1 = mkHour(r ? r.s : '', '可自由利用起始');
+    const a2 = mkMin(r ? r.s : '', '可自由利用起始');
+    const b1 = mkHour(r ? r.e : '', '可自由利用结束');
+    const b2 = mkMin(r ? r.e : '', '可自由利用结束');
+    const time = (h, m) => (h.value && m.value ? h.value + ':' + m.value : '');
+    timeBox.appendChild(a1);
+    timeBox.appendChild(el('span', 'sep', ':'));
+    timeBox.appendChild(a2);
     timeBox.appendChild(el('span', 'dash', '–'));
-    timeBox.appendChild(to);
+    timeBox.appendChild(b1);
+    timeBox.appendChild(el('span', 'sep', ':'));
+    timeBox.appendChild(b2);
     row.appendChild(timeBox);
-    const sum = el('span', 'dfsum', r ? durText(r.min) : (s0 && e0 ? durText(toMin(e0) - toMin(s0)) : raw));
+    const sum = el('span', 'dfsum', r ? durText(r.min) : '');
     row.appendChild(sum);
 
     const commit = () => {
-      const a = from.value;
-      const b = to.value;
-      if (!a && !b) { sum.textContent = ''; saveDayNote(ds, key, ''); return; }
-      if (!a || !b) { sum.textContent = '另一头也要选'; saveDayNote(ds, key, ''); return; }
+      const a = time(a1, a2);
+      const b = time(b1, b2);
+      const filled = [a1.value, a2.value, b1.value, b2.value].filter(Boolean).length;
+      if (!filled) { sum.textContent = ''; saveDayNote(ds, key, ''); return; }
+      if (!a || !b) { sum.textContent = '两头都选全'; saveDayNote(ds, key, ''); return; }
       if (toMin(b) <= toMin(a)) { sum.textContent = '结束要晚于开始'; saveDayNote(ds, key, ''); return; }
-      const val = hhmm(toMin(a)) + '-' + hhmm(toMin(b));
+      const val = a + '-' + b;
       const rr = rangeOf(val);
       sum.textContent = rr ? durText(rr.min) : '';
       saveDayNote(ds, key, val);
     };
-    for (const inp of [from, to]) {
-      // 只能落在 00 / 20 / 40 上：选到 19:57 这种就自动归到 20:00
-      const snap = () => {
-        const m = toMin(inp.value);
-        if (m < 0) return;
-        if (m % 20 === 0) return;
-        inp.value = hhmm(m);
-      };
-      inp.addEventListener('input', snap);
-      inp.addEventListener('change', () => { snap(); commit(); });
-      inp.addEventListener('blur', snap);
-    }
+    for (const sel of [a1, a2, b1, b2]) sel.addEventListener('change', commit);
     wrap.appendChild(row);
   }
   return wrap;
