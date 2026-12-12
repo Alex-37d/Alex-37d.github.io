@@ -76,11 +76,16 @@ const LS_SET = 'cal.v2.settings';
 
 const DEFAULT_CATEGORIES = [
   { id: 'work', name: '工作', color: '#2563eb' },
-  { id: 'study', name: '学习', color: '#7c3aed' },
-  { id: 'life', name: '生活', color: '#0d9488' },
-  { id: 'social', name: '社交', color: '#ea580c' },
-  { id: 'default', name: '其他', color: '#64748b' }
+  { id: 'class', name: '课堂学习', color: '#7c3aed' },
+  { id: 'self', name: '自习', color: '#0891b2' },
+  { id: 'rest', name: '休息', color: '#0d9488' }
 ];
+
+/* 老分类（工作/学习/生活/社交/其他）→ 新分类的对应关系。
+   学习拆成「课堂学习」和「自习」；生活、社交合并成「休息」。 */
+const CAT_ALIAS = { study: 'class', life: 'rest', social: 'rest', default: 'rest', exam: 'class' };
+const LEGACY_CAT = /^(study|life|social|default|exam)$/;
+const fixCat = (id) => CAT_ALIAS[id] || id || 'rest';
 
 const store = {
   tasks: [],
@@ -88,7 +93,7 @@ const store = {
   settings: {
     view: 'month', theme: 'auto', showDone: false,
     syncUrl: '', serverId: '', lastSync: '', profileAt: '', knownIds: [],
-    cloudUrl: '', cloudKey: '', cloudEmail: ''
+    cloudUrl: '', cloudKey: '', cloudEmail: '', lastCat: 'self'
   },
 
   load() {
@@ -96,9 +101,14 @@ const store = {
       const raw = localStorage.getItem(LS_DATA);
       if (raw) {
         const d = JSON.parse(raw);
-        if (Array.isArray(d.tasks)) this.tasks = d.tasks.filter((t) => t && t.id && !t.deleted);
+        if (Array.isArray(d.tasks)) {
+          this.tasks = d.tasks.filter((t) => t && t.id && !t.deleted)
+            .map((t) => (CAT_ALIAS[t.category] ? Object.assign({}, t, { category: CAT_ALIAS[t.category] }) : t));
+        }
         if (Array.isArray(d.categories) && d.categories.length) {
-          this.categories = d.categories.map((c) => ({ id: c.id, name: c.name, color: c.color || '#64748b' }));
+          this.categories = d.categories.some((c) => c && LEGACY_CAT.test(c.id))
+            ? DEFAULT_CATEGORIES.slice()
+            : d.categories.map((c) => ({ id: c.id, name: c.name, color: c.color || '#64748b' }));
         }
       }
       const s = localStorage.getItem(LS_SET);
@@ -175,7 +185,9 @@ function sanitize(t) {
     title: String(t.title || '未命名').slice(0, 200),
     notes: String(t.notes || '').slice(0, 5000),
     date: /^\d{4}-\d{2}-\d{2}$/.test(t.date || '') ? t.date : todayISO(),
-    category: t.category || 'default',
+    time: /^\d{2}:\d{2}$/.test(t.time || '') ? t.time : '',
+    end: /^\d{2}:\d{2}$/.test(t.end || '') ? t.end : '',
+    category: fixCat(t.category),
     priority: clamp(Number(t.priority) || 0, 0, 3),
     done: !!t.done,
     doneAt: t.doneAt || '',
@@ -204,6 +216,18 @@ function repeatShort(task) {
   return r.interval > 1 ? `每${r.interval}${REPEAT_UNIT[r.freq]}` : REPEAT_LABEL[r.freq];
 }
 const isRepeating = (task) => !!(task.repeat && task.repeat.freq !== 'none');
+
+/* 一天分三段：早上 7:30–11:55，下午 13:20–17:55，晚上 18:30–22:30。
+   按开始时间归段；没写时间的算「全天」。 */
+const SLOT_CN = { am: '早上', pm: '下午', ev: '晚上', day: '全天' };
+function slotOf(task) {
+  const t = (task && task.time) || '';
+  if (!/^\d{2}:\d{2}$/.test(t)) return 'day';
+  const h = Number(t.slice(0, 2)) + Number(t.slice(3)) / 60;
+  if (h < 12) return 'am';
+  if (h < 18.5) return 'pm';
+  return 'ev';
+}
 
 /** 这条任务在 dateISO 这天是否发生 */
 function occursOn(task, dateISO) {
@@ -411,40 +435,34 @@ function renderMonth() {
     cell.setAttribute('role', 'gridcell');
     cell.setAttribute('aria-label', `${d.getMonth() + 1}月${d.getDate()}日，${list.length}件事`);
 
+    const slots = { am: [], pm: [], ev: [], day: [] };
+    for (const o of list) (slots[slotOf(o.task)] || slots.day).push(o);
+    const mkDot = (o) => {
+      const i2 = el('i', o.done ? 'dn' : '');
+      i2.style.setProperty('--dc', store.cat(o.category).color);
+      return i2;
+    };
+
     const head = el('div', 'dnum');
     head.appendChild(el('b', '', String(d.getDate())));
-    if (list.length) {
-      head.appendChild(el('span', 'cnt', String(list.length)));
-      head.appendChild(el('span', 'mcnt', String(list.length)));
-    }
+    const allday = el('span', 'allday');
+    slots.day.slice(0, 3).forEach((o) => allday.appendChild(mkDot(o)));
+    head.appendChild(allday);
     cell.appendChild(head);
 
-    const chips = el('div', 'chips');
-    list.slice(0, 3).forEach((o) => {
-      const cat = store.cat(o.category);
-      const c = el('button', 'chip' + (o.done ? ' done' : ''));
-      c.type = 'button';
-      c.dataset.occ = o.key;
-      c.style.cssText = catStyle(cat);
-      c.innerHTML = `<span class="dot"></span><span class="n">${esc(o.title)}</span>${isRepeating(o.task) ? '<span class="rp">↻</span>' : ''}`;
-      chips.appendChild(c);
-    });
-    if (list.length > 3) {
-      const more = el('button', 'more', `+${list.length - 3}`);
-      more.type = 'button';
-      more.dataset.date = ds;
-      chips.appendChild(more);
+    // 早 / 午 / 晚 三段，斜线隔开，每段放对应时间段的彩色圆点
+    const bands = el('div', 'bands');
+    bands.appendChild(el('i', 'ln a'));
+    bands.appendChild(el('i', 'ln b'));
+    for (const k of ['am', 'pm', 'ev']) {
+      const band = el('div', 'band ' + k);
+      slots[k].slice(0, 3).forEach((o) => band.appendChild(mkDot(o)));
+      bands.appendChild(band);
     }
-    cell.appendChild(chips);
-
-    const dots = el('div', 'dots');
-    list.slice(0, 4).forEach((o) => {
-      const i2 = el('i');
-      i2.style.setProperty('--dc', store.cat(o.category).color);
-      if (o.done) i2.style.opacity = '.35';
-      dots.appendChild(i2);
-    });
-    cell.appendChild(dots);
+    cell.appendChild(bands);
+    if (list.length) {
+      cell.title = list.map((o) => (o.task.time ? o.task.time + '　' : '') + o.title).join('\n');
+    }
     frag.appendChild(cell);
   }
   dom.monthGrid.replaceChildren(frag);
@@ -508,6 +526,9 @@ function rowFor(o) {
     ttl.appendChild(flag);
   }
   const meta = el('div', 'meta');
+  if (o.task.time) {
+    meta.appendChild(el('span', 'tpill', o.task.time + (o.task.end ? '–' + o.task.end : '')));
+  }
   const pill = el('span', 'cat-pill', cat.name);
   meta.appendChild(pill);
   if (isRepeating(o.task)) {
@@ -709,6 +730,9 @@ function panelRow(o) {
     body.appendChild(note);
   }
   const meta = el('div', 'meta');
+  if (o.task.time) {
+    meta.appendChild(el('span', 'tpill', o.task.time + (o.task.end ? '–' + o.task.end : '')));
+  }
   const pill = el('span', 'cat-pill', cat.name);
   meta.appendChild(pill);
   if (isRepeating(o.task)) {
@@ -855,6 +879,9 @@ function openEditor(prefill) {
   $('#fId').value = task ? task.id : '';
   $('#fTitle').value = task ? task.title : (p.title || '');
   $('#fDate').value = task ? task.date : (p.date || state.selected);
+  $('#fTime').value = task ? task.time || '' : (p.time || '');
+  $('#fEnd').value = task ? task.end || '' : (p.end || '');
+  syncSlotHint();
   const pri = task ? task.priority : 1;
   $$('#fPri input').forEach((r) => { r.checked = Number(r.value) === pri; });
   const rep = task ? task.repeat : { freq: 'none', interval: 1, until: '' };
@@ -863,7 +890,7 @@ function openEditor(prefill) {
   $('#fRepUntil').value = rep.until || '';
   syncRepeatUi();
   $('#fNote').value = task ? task.notes || '' : '';
-  renderCatChooser(task ? task.category : (p.category || 'default'));
+  renderCatChooser(task ? task.category : (p.category || store.settings.lastCat || 'self'));
   const dlg = $('#taskDlg');
   if (!dlg.open) dlg.showModal();
   setTimeout(() => { $('#fTitle').focus(); $('#fTitle').select(); }, 60);
@@ -877,6 +904,15 @@ function syncRepeatUi() {
   $('#repHint').textContent = on
     ? '重复会在日历上自动铺开。改这里会作用于整条重复；只想完成其中一天，在日历上勾那一天即可。'
     : '';
+}
+
+function syncSlotHint() {
+  const box = $('#slotHint');
+  if (!box) return;
+  const t = $('#fTime').value;
+  box.textContent = t
+    ? '会放进月历格子的「' + SLOT_CN[slotOf({ time: t })] + '」那一格。'
+    : '留空表示全天，圆点显示在日期右边。';
 }
 
 function renderCatChooser(selected) {
@@ -906,7 +942,9 @@ function collectForm() {
     title: $('#fTitle').value.trim() || '未命名',
     notes: $('#fNote').value,
     date: $('#fDate').value || todayISO(),
-    category: catInput ? catInput.value : 'default',
+    time: $('#fTime').value,
+    end: $('#fEnd').value,
+    category: catInput ? catInput.value : (store.settings.lastCat || 'self'),
     priority: Number(($('#fPri input:checked') || {}).value) || 0,
     repeat: { freq, interval: Number($('#fRepInt').value) || 1, until: freq === 'none' ? '' : ($('#fRepUntil').value || '') },
     done: old ? old.done : false,
@@ -915,6 +953,8 @@ function collectForm() {
     createdAt: old ? old.createdAt : new Date().toISOString(),
     updatedAt: new Date().toISOString()
   });
+  store.settings.lastCat = task.category;
+  store.saveSettings();
   return task;
 }
 
@@ -1520,8 +1560,8 @@ function bindEvents() {
   $('#btnPrev').onclick = () => shift(-1);
   $('#btnNext').onclick = () => shift(1);
   $('#btnToday').onclick = goToday;
-  $('#btnAdd').onclick = () => openEditor({ date: state.selected });
-  $('#fab').onclick = () => openEditor({ date: state.selected });
+  $('#btnAdd') && ($('#btnAdd').onclick = () => focusQuick());
+  $('#fab').onclick = () => focusQuick();
   $('#btnTheme').onclick = toggleTheme;
   $('#btnSettings').onclick = openSettings;
   $('#btnSync').onclick = async () => {
@@ -1577,12 +1617,22 @@ function bindEvents() {
     render();
   });
 
-  // 面板快速添加
+  // 面板里的输入框就是「新建」入口
   $('#quickAdd').addEventListener('submit', (e) => {
     e.preventDefault();
-    const text = $('#quickText').value.trim();
-    if (!text) { $('#quickText').focus(); return; }
-    const task = sanitize({ id: uid(), title: text, date: state.selected, category: 'default', priority: 1 });
+    const raw = $('#quickText').value.trim();
+    if (!raw) { $('#quickText').focus(); return; }
+    // 开头写 8:30 或 08：30 时，直接当作开始时间
+    let text = raw, time = '';
+    const m = raw.match(/^(\d{1,2})[:：](\d{2})\s+/);
+    if (m && raw.length > m[0].length && Number(m[1]) <= 23 && Number(m[2]) <= 59) {
+      time = pad(Number(m[1])) + ':' + m[2];
+      text = raw.slice(m[0].length).trim();
+    }
+    const task = sanitize({
+      id: uid(), title: text, date: state.selected, time,
+      category: store.settings.lastCat || 'self', priority: 1
+    });
     task.createdAt = task.updatedAt = new Date().toISOString();
     store.upsert(task);
     pushTask(task);
@@ -1591,6 +1641,7 @@ function bindEvents() {
     $('#quickText').focus();
     toast('已添加：' + task.title, '撤销', () => { store.remove(task.id); pushDelete(task.id); render(); }, 5000);
   });
+  $('#fTime').addEventListener('input', syncSlotHint);
   $('#panelClose').onclick = closePanel;
   $('#panelGrab').onclick = closePanel;
   $('#scrim').onclick = closePanel;
@@ -1753,7 +1804,7 @@ function bindEvents() {
     if (e.key === 'Escape') { if (state.panelOpen) closePanel(); return; }
     if (e.metaKey || e.ctrlKey || e.altKey) return;
     const k = e.key.toLowerCase();
-    if (k === 'n' || k === 'c') { e.preventDefault(); openEditor({ date: state.selected }); }
+    if (k === 'n' || k === 'c') { e.preventDefault(); focusQuick(); }
     else if (k === 't') { e.preventDefault(); goToday(); }
     else if (k === 'arrowleft') { e.preventDefault(); shift(-1); }
     else if (k === 'arrowright') { e.preventDefault(); shift(1); }
@@ -1769,10 +1820,10 @@ function bindEvents() {
   const onScheme = () => { if ((store.settings.theme || 'auto') === 'auto') { applyTheme(); render(); } };
   if (mq.addEventListener) mq.addEventListener('change', onScheme); else if (mq.addListener) mq.addListener(onScheme);
 
-  // 双击面板空白处 = 新建
+  // 双击面板空白处 = 跳到下面的输入框
   dom.panelBody.addEventListener('dblclick', (e) => {
     if (e.target.closest('[data-occ]') || e.target.closest('button')) return;
-    openEditor({ date: state.selected });
+    focusQuick();
   });
 
   // 手机上左右滑动翻页
@@ -1782,6 +1833,16 @@ function bindEvents() {
 
 /* 手势：水平滑动翻页。touchmove 里对横向手势 preventDefault，
    否则手机浏览器会把它当成「后退 / 前进」手势，直接把页面翻走。 */
+/* 新建统一走面板底下的输入框：选中那天 → 打开面板 → 聚焦输入框 */
+function focusQuick() {
+  if (!state.selected) state.selected = todayISO();
+  selectDay(state.selected);
+  setTimeout(() => {
+    const t = $('#quickText');
+    if (t) { t.focus(); t.select && t.select(); }
+  }, 60);
+}
+
 function attachSwipe(node, onSwipe) {
   if (!node) return;
   let sx = 0, sy = 0, decided = null, fromItem = false, active = false;
@@ -1890,6 +1951,7 @@ async function init() {
     render();
   }
   sync.rememberIds();
+  ensureCats();
 
   startSyncLoop();
   firstRunTip();
@@ -1900,12 +1962,27 @@ async function init() {
     const l = $('#loading');
     if (l) { l.classList.add('hide'); setTimeout(() => l.remove(), 400); }
   });
-  if (askNew) setTimeout(() => openEditor({ date: state.selected }), 300);
+  if (askNew) setTimeout(() => focusQuick(), 400);
 
   if ('serviceWorker' in navigator && location.protocol.startsWith('http')) {
     navigator.serviceWorker.register('/sw.js').catch(() => {});
   }
   window.addEventListener('beforeinstallprompt', (e) => { e.preventDefault(); window.__deferredPrompt = e; });
+}
+
+/* 分类改版（学习→课堂学习/自习，生活+社交→休息）只迁移一次：
+   本机任务改分类、换成新分类表，并把结果推回云端。 */
+function ensureCats() {
+  if (localStorage.getItem('cal.cats.v3')) return;
+  localStorage.setItem('cal.cats.v3', '1');
+  store.categories = DEFAULT_CATEGORIES.slice();
+  for (const t of store.tasks) t.category = fixCat(t.category);
+  store.save();
+  if (!sync.base()) { render(); return; }
+  sync.pushProfile();
+  for (const t of store.tasks) sync.pending.add(t.id);
+  sync.flush();
+  render();
 }
 
 document.addEventListener('DOMContentLoaded', init);

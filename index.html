@@ -33,6 +33,7 @@
   --surface-3: #eef2f9;
   --line: #e3e8f0;
   --line-strong: #cfd8e6;
+  --mline: rgba(17,26,43,.13);
   --text: #111a2b;
   --text-2: #4d5c72;
   --text-3: #8593a8;
@@ -63,6 +64,7 @@
   --surface-3: #202a3a;
   --line: #26303f;
   --line-strong: #384457;
+  --mline: rgba(233,238,246,.15);
   --text: #e9eef6;
   --text-2: #a9b6c9;
   --text-3: #74839a;
@@ -243,6 +245,22 @@ svg.i{ display:inline-block; width:1.15em; height:1.15em; vertical-align:-.18em;
 .mcell .dots{ display:none; gap:3px; flex-wrap:wrap; padding-top:1px; }
 .mcell .dots i{ width:5px; height:5px; border-radius:50%; display:block; background:var(--dc,var(--accent)); }
 .mcell .more{ font-size:10px; color:var(--text-3); font-weight:650; padding-left:2px; }
+/* —— 一格分早 / 午 / 晚三段，用斜线隔开 —— */
+.mcell .dnum{ position:relative; z-index:1; }
+.mcell .allday{ display:flex; gap:3px; align-items:center; }
+.mcell .allday i,
+.mcell .band i{ width:6px; height:6px; border-radius:50%; display:block; background:var(--dc,var(--accent)); flex:0 0 auto; }
+.mcell .allday i.dn,
+.mcell .band i.dn{ opacity:.3; }
+.mcell .bands{ position:absolute; inset:19px 1px 3px; pointer-events:none; }
+.mcell .bands .ln{ position:absolute; left:0; width:100%; height:1px; background:var(--mline); transform:rotate(-5deg); }
+.mcell .bands .ln.a{ top:33.3%; }
+.mcell .bands .ln.b{ top:66.6%; }
+.mcell .band{ position:absolute; left:0; right:0; display:flex; align-items:center; justify-content:flex-end; gap:3px; padding-right:4px; }
+.mcell .band.am{ top:2px; height:calc(33.3% - 2px); }
+.mcell .band.pm{ top:33.3%; height:33.3%; }
+.mcell .band.ev{ top:66.6%; bottom:2px; }
+.tpill{ font-size:11px; font-variant-numeric:tabular-nums; color:var(--text-2); background:var(--surface-3); border-radius:5px; padding:0 5px; white-space:nowrap; }
 @media (max-width: 700px){
   .month{ padding:6px; }
   .month-grid, .month-head{ gap:4px; }
@@ -261,6 +279,9 @@ svg.i{ display:inline-block; width:1.15em; height:1.15em; vertical-align:-.18em;
   .mcell .dnum b{ font-size:12.5px; width:20px; height:20px; }
   .mcell .more{ display:none; }
   .mcell .dots i{ width:5px; height:5px; }
+  .mcell .allday, .mcell .band{ gap:2px; padding-right:3px; }
+  .mcell .allday i, .mcell .band i{ width:5px; height:5px; }
+  .mcell .bands{ inset:17px 1px 2px; }
 
   /* 月历铺满手机屏：高度由 JS 精确算出（见 layoutStage），横竖屏、有无刘海都准 */
   .stage{ padding-left:calc(8px + var(--safe-l)); padding-right:calc(8px + var(--safe-r)); padding-bottom:24px; }
@@ -562,9 +583,6 @@ dialog::backdrop{ background:rgba(9,14,24,.5); -webkit-backdrop-filter:blur(2px)
     <button role="tab" data-view="agenda" aria-selected="false" title="全部日程（A）">日程</button>
     <button role="tab" data-view="year" aria-selected="false" title="全年（Y）">年</button>
   </nav>
-  <button class="i-btn solid desk-add" id="btnAdd" title="新建（N）" aria-label="新建任务">
-    <svg class="i"><use href="#i-plus"/></svg><span style="font-size:13.5px;font-weight:650">新建</span>
-  </button>
   <button class="i-btn" id="btnSync" title="同步状态" aria-label="同步状态">
     <span class="sync-dot" id="syncDot"></span><span class="sync-label" id="syncLabel">本地</span>
   </button>
@@ -646,6 +664,14 @@ dialog::backdrop{ background:rgba(9,14,24,.5); -webkit-backdrop-filter:blur(2px)
       <div class="field">
         <label for="fDate">哪一天</label>
         <input type="date" id="fDate" required>
+      </div>
+      <div class="field">
+        <label for="fTime">几点（可留空）</label>
+        <div class="row">
+          <input type="time" id="fTime" aria-label="开始时间">
+          <input type="time" id="fEnd" aria-label="结束时间">
+        </div>
+        <span class="hint" id="slotHint"></span>
       </div>
       <div class="field">
         <label>分类</label>
@@ -741,7 +767,7 @@ dialog::backdrop{ background:rgba(9,14,24,.5); -webkit-backdrop-filter:blur(2px)
       <div class="setrow" style="flex-direction:column;align-items:stretch;gap:6px">
         <div class="txt"><b>键盘快捷键</b></div>
         <div class="hint" style="line-height:2">
-          <span class="kbd">N</span> 新建 · <span class="kbd">T</span> 今天 · <span class="kbd">←</span><span class="kbd">→</span> 翻页 ·
+          <span class="kbd">N</span> 添加 · <span class="kbd">T</span> 今天 · <span class="kbd">←</span><span class="kbd">→</span> 翻页 ·
           <span class="kbd">M</span><span class="kbd">W</span><span class="kbd">A</span><span class="kbd">Y</span> 切视图 · <span class="kbd">/</span> 搜索 · <span class="kbd">Esc</span> 关闭
         </div>
       </div>

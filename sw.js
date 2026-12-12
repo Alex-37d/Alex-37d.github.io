@@ -1,6 +1,6 @@
-﻿/* 日程日历 · Service Worker
+/* 日程日历 · Service Worker
    目标：装到 iPhone 主屏 / 电脑桌面后能快速打开，断网也能看已有内容。 */
-const VERSION = 'v4';
+const VERSION = 'v5';
 const CACHE = 'sched-' + VERSION;
 const SHELL = [
   '/',
