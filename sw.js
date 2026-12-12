@@ -1,6 +1,6 @@
-/* 日程日历 · Service Worker
-   目标：装到 iPhone 主屏 / 电脑桌面后能快速打开，断网也能看已有内容。 */
-const VERSION = 'v7';
+﻿/* 鏃ョ▼鏃ュ巻 路 Service Worker
+   鐩爣锛氳鍒?iPhone 涓诲睆 / 鐢佃剳妗岄潰鍚庤兘蹇€熸墦寮€锛屾柇缃戜篃鑳界湅宸叉湁鍐呭銆?*/
+const VERSION = 'v8';
 const CACHE = 'sched-' + VERSION;
 const SHELL = [
   '/',
@@ -41,15 +41,14 @@ self.addEventListener('fetch', (event) => {
   try { url = new URL(req.url); } catch (_) { return; }
   if (url.origin !== self.location.origin) return;
 
-  // 同步接口永远走网络（云端数据 / 账号接口绝不能被缓存）
-  if (url.pathname.startsWith('/api/')
+  // 鍚屾鎺ュ彛姘歌繙璧扮綉缁滐紙浜戠鏁版嵁 / 璐﹀彿鎺ュ彛缁濅笉鑳借缂撳瓨锛?  if (url.pathname.startsWith('/api/')
    || url.pathname.startsWith('/rest/')
    || url.pathname.startsWith('/auth/')) return;
 
-  // 打开页面：网络优先，断网回退缓存
+  // 鎵撳紑椤甸潰锛氱綉缁滀紭鍏堬紝鏂綉鍥為€€缂撳瓨
   if (req.mode === 'navigate') {
     event.respondWith(
-      fetch(req, { cache: 'reload' })
+      fetch(req)
         .then((res) => {
           const copy = res.clone();
           caches.open(CACHE).then((c) => c.put('/index.html', copy)).catch(() => {});
@@ -60,9 +59,8 @@ self.addEventListener('fetch', (event) => {
     return;
   }
 
-  // 静态文件：网络优先（绕过 HTTP 缓存），拿不到再退回缓存
-  event.respondWith(
-    fetch(req, { cache: 'reload' })
+  // 闈欐€佹枃浠讹細缃戠粶浼樺厛锛堢粫杩?HTTP 缂撳瓨锛夛紝鎷夸笉鍒板啀閫€鍥炵紦瀛?  event.respondWith(
+    fetch(req)
       .then((res) => {
         if (res && res.ok) {
           const copy = res.clone();
