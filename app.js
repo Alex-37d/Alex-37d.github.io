@@ -269,7 +269,7 @@ function rangeOf(v) {
   const s = toMin(m[1]);
   const e = toMin(m[2]);
   if (s < 0 || e < 0 || e <= s) return null;
-  return { s: hhmm(s), e: hhmm(e), min: e - s };
+  return { s: m[1], e: m[2], min: e - s };
 }
 /** 多少人看得懂的时长：3 小时 / 1 小时 20 分 / 40 分钟 */
 function durText(mins) {
