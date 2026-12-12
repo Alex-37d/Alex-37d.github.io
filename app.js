@@ -952,15 +952,11 @@ function startFill(fromDs, handle) {
     if (!cell) return;
     const idx = cells.indexOf(cell);
     if (idx < 0) return;
-    const r = Math.floor(idx / 7);
-    const c = idx % 7;
-    const r1 = Math.min(r0, r);
-    const r2 = Math.max(r0, r);
-    const c1 = Math.min(c0, c);
-    const c2 = Math.max(c0, c);
-    const next = [];
-    for (let rr = r1; rr <= r2; rr++) for (let cc = c1; cc <= c2; cc++) next.push(rr * 7 + cc);
-    picked = next;
+    // 按日期先后取一段（不是矩形），拖到哪天就刷到哪天
+    const lo = Math.min(fromIdx, idx);
+    const hi = Math.max(fromIdx, idx);
+    picked = [];
+    for (let i = lo; i <= hi; i++) picked.push(i);
     paint();
   };
   const onUp = () => {
