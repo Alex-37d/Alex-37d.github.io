@@ -183,7 +183,7 @@ function sanitize(t) {
     : { freq: 'none', interval: 1, until: '' };
   return {
     id: t.id || uid(),
-    kind: t.kind === 'review' ? 'review' : 'plan',
+    kind: t.kind === 'review' ? 'review' : (t.kind === 'daynote' ? 'daynote' : 'plan'),
     title: String(t.title || '未命名').slice(0, 200),
     notes: String(t.notes || '').slice(0, 5000),
     date: /^\d{4}-\d{2}-\d{2}$/.test(t.date || '') ? t.date : todayISO(),
@@ -241,12 +241,43 @@ const RV_SHORT = { am: '实际执行', pm: '反思', ev: '结构性调整', day:
 const RV_COLOR = { am: '#0891b2', pm: '#d97706', ev: '#7c3aed', day: '#64748b' };
 const isReview = (t) => !!(t && t.kind === 'review');
 const inMode = (t) => isReview(t) === (state.mode === 'review');
+const isDayNote = (t) => !!(t && t.kind === 'daynote');
 const slotName = (slot) => (state.mode === 'review' ? RV_NAME[slot] : SLOT_CN[slot]);
 function dotColor(t) {
   return isReview(t) ? (RV_COLOR[slotOf(t)] || RV_COLOR.day) : store.cat(t.category).color;
 }
 const taskStyle = (t) => catStyle({ color: dotColor(t) });
 const taskPillName = (t) => (isReview(t) ? RV_SHORT[slotOf(t)] : store.cat(t.category).name);
+
+/* ---- 每天一条「可自由利用的时间」：上午 / 下午 / 晚上 ----
+   存成一条 kind=daynote 的隐藏记录，这样能跟着云端同步，也不会出现在任务列表里 */
+const FREE_KEYS = [['am', '上午'], ['pm', '下午'], ['ev', '晚上']];
+function dayNoteTask(ds) { return store.tasks.find((t) => isDayNote(t) && t.date === ds) || null; }
+function dayNoteOf(ds) {
+  const t = dayNoteTask(ds);
+  if (!t) return {};
+  try { return JSON.parse(t.notes || '{}') || {}; } catch (_) { return {}; }
+}
+function saveDayNote(ds, key, val) {
+  const cur = dayNoteOf(ds);
+  cur[key] = String(val || '').trim().slice(0, 40);
+  if (!cur.am && !cur.pm && !cur.ev) {
+    const old = dayNoteTask(ds);
+    if (old) { store.remove(old.id); pushDelete(old.id); }
+    return;
+  }
+  let row = dayNoteTask(ds);
+  if (!row) {
+    row = sanitize({
+      id: uid(), kind: 'daynote', title: '空闲时间', date: ds,
+      notes: JSON.stringify(cur), category: 'default'
+    });
+  } else {
+    row.notes = JSON.stringify(cur);
+  }
+  store.upsert(row);
+  pushTask(row);
+}
 
 /** 这条任务在 dateISO 这天是否发生 */
 function occursOn(task, dateISO) {
@@ -305,7 +336,7 @@ function occInRange(fromISO, toISO, opts) {
   const list = [];
   const q = o.filter ? o.filter.toLowerCase() : '';
   for (const t of store.tasks) {
-    if (!inMode(t)) continue;
+    if (isDayNote(t) || !inMode(t)) continue;
     if (q && !(t.title + ' ' + t.notes).toLowerCase().includes(q)) continue;
     for (const d of taskOccurrences(t, fromISO, toISO)) {
       const occ = makeOcc(t, d);
@@ -812,6 +843,7 @@ function renderPanel() {
 
   const body = dom.panelBody;
   body.innerHTML = '';
+  if (state.mode !== 'review') body.appendChild(panelDayFree(ds));
   const list = occInRange(ds, ds, { includeDone: true });
   const open = list.filter((o) => !o.done);
   const done = list.filter((o) => o.done);
@@ -851,8 +883,35 @@ function renderPanel() {
   }
 }
 
+/** 这一天「可自由利用的时间」：上午 / 下午 / 晚上 三个小输入框 */
+function panelDayFree(ds) {
+  const note = dayNoteOf(ds);
+  const wrap = el('div', 'dayfree');
+  wrap.appendChild(el('div', 'dfh', '可自由利用的时间'));
+  const grid = el('div', 'dfgrid');
+  for (const pair of FREE_KEYS) {
+    const key = pair[0];
+    const label = pair[1];
+    const cell = el('div', 'dfcell');
+    cell.appendChild(el('span', 'dfl', label));
+    const inp = document.createElement('input');
+    inp.type = 'text';
+    inp.className = 'dfin';
+    inp.maxLength = 24;
+    inp.value = note[key] || '';
+    inp.placeholder = '例 3 小时';
+    inp.setAttribute('aria-label', label + '可自由利用的时间');
+    const save = debounce(() => saveDayNote(ds, key, inp.value), 500);
+    inp.addEventListener('input', save);
+    inp.addEventListener('change', () => saveDayNote(ds, key, inp.value));
+    cell.appendChild(inp);
+    grid.appendChild(cell);
+  }
+  wrap.appendChild(grid);
+  return wrap;
+}
+
 function panelRow(o) {
-  const cat = store.cat(o.category);
   const item = el('div', 'pitem' + (o.done ? ' done' : ''));
   item.style.cssText = taskStyle(o.task);
   const check = el('button', 'check');

@@ -269,6 +269,13 @@ svg.i{ display:inline-block; width:1.15em; height:1.15em; vertical-align:-.18em;
 .mcell .bands i{ position:absolute; width:6px; height:6px; border-radius:50%; background:var(--dc,var(--accent)); display:block; transform:translate(-50%,-50%); }
 .mcell .bands i.dn{ opacity:.3; }
 .tpill{ font-size:11px; font-variant-numeric:tabular-nums; color:var(--text-2); background:var(--surface-3); border-radius:5px; padding:0 5px; white-space:nowrap; }
+/* 每天可自由利用的时间 */
+.dayfree{ margin:0 0 10px; padding:9px 10px 10px; border-radius:12px; background:var(--surface-2); border:1px solid var(--line); }
+.dayfree .dfh{ font-size:11.5px; font-weight:650; color:var(--text-3); margin-bottom:7px; }
+.dayfree .dfgrid{ display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); gap:6px; }
+.dayfree .dfcell{ display:flex; flex-direction:column; gap:3px; min-width:0; }
+.dayfree .dfl{ font-size:11px; color:var(--text-3); }
+.dayfree .dfin{ height:32px; font-size:12.5px; padding:0 8px; border-radius:8px; text-align:center; }
 @media (max-width: 700px){
   .month{ padding:6px; }
   .month-grid, .month-head{ gap:4px; }
