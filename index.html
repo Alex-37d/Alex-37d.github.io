@@ -252,17 +252,13 @@ svg.i{ display:inline-block; width:1.15em; height:1.15em; vertical-align:-.18em;
 /* —— 一格分早 / 午 / 晚三段，用斜线隔开 —— */
 .mcell .dnum{ position:relative; z-index:1; }
 .mcell .allday{ display:flex; gap:3px; align-items:center; }
-.mcell .allday i,
-.mcell .band i{ width:6px; height:6px; border-radius:50%; display:block; background:var(--dc,var(--accent)); flex:0 0 auto; }
-.mcell .allday i.dn,
-.mcell .band i.dn{ opacity:.3; }
-.mcell .bands{ position:absolute; inset:19px 1px 3px; pointer-events:none; }
-.mcell .slv{ position:absolute; left:0; right:0; top:0; bottom:0; overflow:visible; }
+.mcell .allday i{ width:6px; height:6px; border-radius:50%; display:block; background:var(--dc,var(--accent)); flex:0 0 auto; }
+.mcell .allday i.dn{ opacity:.3; }
+.mcell .bands{ position:absolute; inset:0; pointer-events:none; }
+.mcell .slv{ position:absolute; left:0; top:0; width:100%; height:100%; }
 .mcell .slv line{ stroke:var(--mline); stroke-width:1; vector-effect:non-scaling-stroke; }
-.mcell .band{ position:absolute; left:0; right:0; display:flex; align-items:center; justify-content:center; gap:3px; }
-.mcell .band.am{ top:0; height:28%; }
-.mcell .band.pm{ top:28%; height:44%; }
-.mcell .band.ev{ top:72%; bottom:0; }
+.mcell .bands i{ position:absolute; width:6px; height:6px; border-radius:50%; background:var(--dc,var(--accent)); display:block; transform:translate(-50%,-50%); }
+.mcell .bands i.dn{ opacity:.3; }
 .tpill{ font-size:11px; font-variant-numeric:tabular-nums; color:var(--text-2); background:var(--surface-3); border-radius:5px; padding:0 5px; white-space:nowrap; }
 @media (max-width: 700px){
   .month{ padding:6px; }
@@ -282,9 +278,9 @@ svg.i{ display:inline-block; width:1.15em; height:1.15em; vertical-align:-.18em;
   .mcell .dnum b{ font-size:12.5px; width:20px; height:20px; }
   .mcell .more{ display:none; }
   .mcell .dots i{ width:5px; height:5px; }
-  .mcell .allday, .mcell .band{ gap:2px; padding-right:3px; }
-  .mcell .allday i, .mcell .band i{ width:5px; height:5px; }
-  .mcell .bands{ inset:17px 1px 2px; }
+  .mcell .allday{ gap:2px; }
+  .mcell .allday i{ width:5px; height:5px; }
+  .mcell .bands i{ width:5px; height:5px; }
 
   /* 月历铺满手机屏：高度由 JS 精确算出（见 layoutStage），横竖屏、有无刘海都准 */
   .stage{ padding-left:calc(8px + var(--safe-l)); padding-right:calc(8px + var(--safe-r)); padding-bottom:24px; }

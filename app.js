@@ -456,11 +456,23 @@ function renderMonth() {
       + '<line x1="0" y1="55" x2="100" y2="0"></line>'
       + '<line x1="0" y1="100" x2="100" y2="46"></line>'
       + '</svg>';
-    for (const k of ['am', 'pm', 'ev']) {
-      const band = el('div', 'band ' + k);
-      slots[k].slice(0, 3).forEach((o) => band.appendChild(mkDot(o)));
-      bands.appendChild(band);
-    }
+    // 圆点也用同一套百分比坐标，沿着斜线的斜率排：每多一个点就往右上挪一格
+    const lineA = (x) => 55 - 0.55 * x;
+    const lineB = (x) => 100 - 0.54 * x;
+    const layDots = (arr, yAt) => {
+      const list = arr.slice(0, 3);
+      list.forEach((o, i) => {
+        const x = 58 + (i - (list.length - 1) / 2) * 12;
+        const dot = el('i', o.done ? 'dn' : '');
+        dot.style.left = x + '%';
+        dot.style.top = yAt(x) + '%';
+        dot.style.setProperty('--dc', store.cat(o.category).color);
+        bands.appendChild(dot);
+      });
+    };
+    layDots(slots.am, (x) => Math.max(5, lineA(x) - 9));
+    layDots(slots.pm, (x) => (lineA(x) + lineB(x)) / 2);
+    layDots(slots.ev, (x) => Math.min(95, lineB(x) + 9));
     cell.appendChild(bands);
     if (list.length) {
       cell.title = list.map((o) => (o.task.time ? o.task.time + '　' : '') + o.title).join('\n');
