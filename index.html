@@ -268,6 +268,16 @@ svg.i{ display:inline-block; width:1.15em; height:1.15em; vertical-align:-.18em;
 .mcell .slv line{ stroke:var(--mline); stroke-width:1; vector-effect:non-scaling-stroke; }
 .mcell .bands i{ position:absolute; width:6px; height:6px; border-radius:50%; background:var(--dc,var(--accent)); display:block; transform:translate(-50%,-50%); }
 .mcell .bands i.dn{ opacity:.3; }
+/* 填充柄：选中那天的右下角小方块，拖到别的日子上＝把这一天刷过去 */
+.mcell .fillhand{
+  position:absolute; right:3px; bottom:3px; width:11px; height:11px; border-radius:3px;
+  background:var(--accent); border:1px solid var(--surface); cursor:crosshair;
+  opacity:.45; transition:opacity .12s, transform .12s; touch-action:none; z-index:3;
+}
+.mcell .fillhand:hover, .mcell .fillhand.drag{ opacity:1; transform:scale(1.15); }
+.mcell.fillpick{ outline:2px dashed var(--accent); outline-offset:-2px; background:var(--accent-soft); }
+body.filling{ cursor:crosshair; user-select:none; -webkit-user-select:none; }
+@media (max-width: 700px){ .mcell .fillhand{ width:14px; height:14px; right:2px; bottom:2px; } }
 .tpill{ font-size:11px; font-variant-numeric:tabular-nums; color:var(--text-2); background:var(--surface-3); border-radius:5px; padding:0 5px; white-space:nowrap; }
 /* 每天可自由利用的时间 */
 .dayfree{ margin:0 0 10px; padding:9px 10px 10px; border-radius:12px; background:var(--surface-2); border:1px solid var(--line); }

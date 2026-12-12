@@ -537,6 +537,13 @@ function renderMonth() {
     layDots(slots.ev, 'ev');
     cell.__dots = groups;
     cell.appendChild(bands);
+    // 选中那天的右下角放一个填充柄：按住拖到别的日子上，等于把这一天刷过去
+    if (ds === state.selected) {
+      const fh = el('div', 'fillhand');
+      fh.title = '拖到别的日子上，把这一天的任务和「可自由利用的时间」刷过去';
+      fh.setAttribute('aria-hidden', 'true');
+      cell.appendChild(fh);
+    }
     if (list.length) {
       cell.title = list.map((o) => (o.task.time ? o.task.time + '　' : '') + o.title).join('\n');
     }
@@ -919,6 +926,93 @@ function panelDayFree(ds) {
   }
   wrap.appendChild(grid);
   return wrap;
+}
+
+/* ---------------------------------------------------------------
+   6b. 拉动填充（像 Excel 的填充柄）
+   按住选中那天右下角的小方块拖到别的日子上，把这一天的
+   任务和「可自由利用的时间」一起复制过去
+   --------------------------------------------------------------- */
+function startFill(fromDs, handle) {
+  const cells = Array.from(dom.monthGrid.querySelectorAll('.mcell'));
+  const fromIdx = cells.findIndex((c) => c.dataset.date === fromDs);
+  if (fromIdx < 0) return;
+  const r0 = Math.floor(fromIdx / 7);
+  const c0 = fromIdx % 7;
+  let picked = [fromIdx];
+
+  handle.classList.add('drag');
+  document.body.classList.add('filling');
+  const paint = () => {
+    cells.forEach((c, i) => c.classList.toggle('fillpick', i !== fromIdx && picked.includes(i)));
+  };
+  const onMove = (ev) => {
+    const el2 = document.elementFromPoint(ev.clientX, ev.clientY);
+    const cell = el2 && el2.closest ? el2.closest('.mcell') : null;
+    if (!cell) return;
+    const idx = cells.indexOf(cell);
+    if (idx < 0) return;
+    const r = Math.floor(idx / 7);
+    const c = idx % 7;
+    const r1 = Math.min(r0, r);
+    const r2 = Math.max(r0, r);
+    const c1 = Math.min(c0, c);
+    const c2 = Math.max(c0, c);
+    const next = [];
+    for (let rr = r1; rr <= r2; rr++) for (let cc = c1; cc <= c2; cc++) next.push(rr * 7 + cc);
+    picked = next;
+    paint();
+  };
+  const onUp = () => {
+    window.removeEventListener('pointermove', onMove);
+    window.removeEventListener('pointerup', onUp);
+    window.removeEventListener('pointercancel', onUp);
+    handle.classList.remove('drag');
+    document.body.classList.remove('filling');
+    cells.forEach((c) => c.classList.remove('fillpick'));
+    const targets = picked.filter((i) => i !== fromIdx).map((i) => cells[i].dataset.date);
+    if (targets.length) brushFill(fromDs, targets);
+  };
+  window.addEventListener('pointermove', onMove);
+  window.addEventListener('pointerup', onUp);
+  window.addEventListener('pointercancel', onUp);
+}
+
+function brushFill(fromDs, targets) {
+  const src = store.tasks.filter((t) => t.date === fromDs && !isDayNote(t) && !isRepeating(t) && inMode(t));
+  const note = dayNoteOf(fromDs);
+  const hasNote = !!(note.am || note.pm || note.ev);
+  if (!src.length && !hasNote) { toast('这一天没有可刷的内容'); return; }
+
+  const made = [];
+  const noteBefore = [];
+  for (const ds of targets) {
+    for (const t of src) {
+      const copy = sanitize(Object.assign({}, t, {
+        id: uid(), date: ds, done: false, doneAt: '', completedDates: [],
+        createdAt: new Date().toISOString(), updatedAt: new Date().toISOString()
+      }));
+      store.upsert(copy);
+      pushTask(copy);
+      made.push(copy.id);
+    }
+    if (hasNote) {
+      noteBefore.push({ ds, prev: dayNoteOf(ds) });
+      saveDayNote(ds, 'am', note.am || '');
+      saveDayNote(ds, 'pm', note.pm || '');
+      saveDayNote(ds, 'ev', note.ev || '');
+    }
+  }
+  render();
+  toast(`已刷到 ${targets.length} 天（${made.length} 条任务）`, '撤销', () => {
+    for (const id of made) { store.remove(id); pushDelete(id); }
+    for (const nb of noteBefore) {
+      saveDayNote(nb.ds, 'am', nb.prev.am || '');
+      saveDayNote(nb.ds, 'pm', nb.prev.pm || '');
+      saveDayNote(nb.ds, 'ev', nb.prev.ev || '');
+    }
+    render();
+  }, 7000);
 }
 
 function panelRow(o) {
@@ -1886,6 +1980,15 @@ function bindEvents() {
     }
     const cell = e.target.closest('.mcell');
     if (cell) selectDay(cell.dataset.date);
+  });
+
+  // 填充柄：按住选中那天右下角的小方块，拖到别的日子上就刷过去
+  dom.monthGrid.addEventListener('pointerdown', (e) => {
+    const handle = e.target.closest('.fillhand');
+    if (!handle) return;
+    e.preventDefault();
+    e.stopPropagation();
+    startFill(state.selected, handle);
   });
 
   // 本周清单
