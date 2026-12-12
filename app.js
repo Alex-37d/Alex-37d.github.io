@@ -1003,10 +1003,16 @@ function panelDayFree(ds) {
       saveDayNote(ds, key, val);
     };
     for (const inp of [from, to]) {
-      inp.addEventListener('change', () => {
-        if (inp.value) inp.value = hhmm(toMin(inp.value)); // 20 分钟一档
-        commit();
-      });
+      // 只能落在 00 / 20 / 40 上：选到 19:57 这种就自动归到 20:00
+      const snap = () => {
+        const m = toMin(inp.value);
+        if (m < 0) return;
+        if (m % 20 === 0) return;
+        inp.value = hhmm(m);
+      };
+      inp.addEventListener('input', snap);
+      inp.addEventListener('change', () => { snap(); commit(); });
+      inp.addEventListener('blur', snap);
     }
     wrap.appendChild(row);
   }
