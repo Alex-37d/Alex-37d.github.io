@@ -461,28 +461,23 @@ function renderMonth() {
       + '<line x1="0" y1="100" x2="100" y2="40"></line>'
       + '<line x1="100" y1="0" x2="0" y2="60"></line>'
       + '</svg>';
-    // 圆点落在各自区域里，同一组顺着斜线错开
-    const STEP_X = 11;
-    const STEP_Y = 6.6;
-    const layDots = (arr, cx, cy, sx, sy) => {
-      const dx = sx == null ? STEP_X : sx;
-      const dy = sy == null ? STEP_Y : sy;
-      const list = arr.slice(0, 3);
-      list.forEach((o, i) => {
-        const n = i - (list.length - 1) / 2;
+    // 圆点：先建好位置留空，等 42 个格子都在页面上之后再按实际尺寸摆
+    const groups = { am: [], pm: [], ev: [] };
+    const layDots = (arr, band) => {
+      arr.slice(0, 3).forEach((o) => {
         const dot = el('i', o.done ? 'dn' : '');
-        dot.style.left = (cx + n * dx) + '%';
-        dot.style.top = (cy - n * dy) + '%';
+        dot.dataset.band = band;
+        dot.style.left = '50%';
+        dot.style.top = '50%';
         dot.style.setProperty('--dc', store.cat(o.category).color);
         bands.appendChild(dot);
+        groups[band].push(dot);
       });
     };
-    // 早上那组要避开左上角的日期数字：
-    // 电脑上往右下挪一点；手机上格子窄，改到数字下面横着排
-    if (window.innerWidth <= 700) layDots(slots.am, 26, 34, 11, 0);
-    else layDots(slots.am, 46, 30, 9, 4.5);
-    layDots(slots.pm, 50, 50);
-    layDots(slots.ev, 66, 80);
+    layDots(slots.am, 'am');
+    layDots(slots.pm, 'pm');
+    layDots(slots.ev, 'ev');
+    cell.__dots = groups;
     cell.appendChild(bands);
     if (list.length) {
       cell.title = list.map((o) => (o.task.time ? o.task.time + '　' : '') + o.title).join('\n');
@@ -490,6 +485,82 @@ function renderMonth() {
     frag.appendChild(cell);
   }
   dom.monthGrid.replaceChildren(frag);
+  placeBandDots();
+}
+
+/* ---------- 月历圆点摆位 ----------
+   目标：点在各自那一段的正中间，离斜线和日期数字都尽量远。
+   按格子实际像素算一次就缓存，同一个尺寸不重复算。 */
+const dotPlanCache = new Map();
+function planDots(cw, ch, nb, band, n) {
+  const key = [Math.round(cw), Math.round(ch), Math.round(nb.r), Math.round(nb.b), band, n].join('|');
+  const hit = dotPlanCache.get(key);
+  if (hit) return hit;
+
+  const R = cw < 62 ? 2.5 : 3;   // 圆点半径（跟 CSS 里的 5px / 6px 对上）
+  const M = 2;                   // 额外留白
+  const k = 0.6 * ch / cw;       // 斜线斜率（像素空间）
+  const norm = Math.sqrt(1 + k * k);
+  const lineB = (x) => 0.6 * ch * (1 - x / cw);        // 早上 / 下午 的分界
+  const lineA = (x) => ch * (1 - 0.6 * x / cw);        // 下午 / 晚上 的分界
+  const dNum = (x, y) => {
+    const dx = Math.max(nb.l - x, 0, x - nb.r);
+    const dy = Math.max(nb.t - y, 0, y - nb.b);
+    return Math.sqrt(dx * dx + dy * dy);
+  };
+  const score = (x, y) => {
+    if (x < R + M || x > cw - R - M || y < R + M || y > ch - R - M) return -1e9;
+    let d;
+    if (band === 'am') d = lineB(x) - y;
+    else if (band === 'pm') d = Math.min(y - lineB(x), lineA(x) - y);
+    else d = y - lineA(x);
+    return Math.min(d / norm, dNum(x, y) - R - M);
+  };
+
+  const cand = [];
+  for (let y = R + M; y <= ch - R - M; y += 1) {
+    for (let x = R + M; x <= cw - R - M; x += 1) {
+      const s = score(x, y);
+      if (s > 0) cand.push({ x, y, s });
+    }
+  }
+  cand.sort((a, b) => b.s - a.s);
+  const picked = [];
+  const gap = 2 * R + 3;
+  for (const p of cand) {
+    if (picked.length >= n) break;
+    if (picked.every((q) => Math.hypot(q.x - p.x, q.y - p.y) >= gap)) picked.push(p);
+  }
+  if (!picked.length) {
+    // 实在放不下（格子太窄）：退回到整段连中点附近
+    picked.push({ x: cw * 0.5, y: band === 'am' ? ch * 0.22 : band === 'pm' ? ch * 0.5 : ch * 0.8 });
+  }
+  const plan = picked.map((p) => ({ left: p.x / cw * 100, top: p.y / ch * 100 }));
+  dotPlanCache.set(key, plan);
+  return plan;
+}
+
+function placeBandDots() {
+  const cells = dom.monthGrid.querySelectorAll('.mcell');
+  for (const cell of cells) {
+    const groups = cell.__dots;
+    if (!groups || !(groups.am.length + groups.pm.length + groups.ev.length)) continue;
+    const cr = cell.getBoundingClientRect();
+    if (cr.width < 12 || cr.height < 12) continue;   // 视图还没显示出来
+    const numEl = cell.querySelector('.dnum b');
+    const nr = numEl.getBoundingClientRect();
+    const nb = { l: nr.left - cr.left, t: nr.top - cr.top, r: nr.right - cr.left, b: nr.bottom - cr.top };
+    for (const band of ['am', 'pm', 'ev']) {
+      const dots = groups[band];
+      if (!dots.length) continue;
+      const plan = planDots(cr.width, cr.height, nb, band, dots.length);
+      dots.forEach((d, i) => {
+        const p = plan[i] || plan[plan.length - 1];
+        d.style.left = p.left.toFixed(1) + '%';
+        d.style.top = p.top.toFixed(1) + '%';
+      });
+    }
+  }
 }
 
 /* ---------- 本周清单 ---------- */
@@ -1754,6 +1825,7 @@ function bindEvents() {
     layoutStage();
     const n = window.innerWidth <= 700;
     if (n !== lastNarrow) { lastNarrow = n; render(); }
+    else placeBandDots();
   };
   window.addEventListener('resize', debounce(reflow, 120));
   window.addEventListener('orientationchange', () => setTimeout(reflow, 260));
