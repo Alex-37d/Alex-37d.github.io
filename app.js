@@ -464,18 +464,21 @@ function renderMonth() {
     // 圆点落在各自区域里，同一组顺着斜线错开
     const STEP_X = 11;
     const STEP_Y = 6.6;
-    const layDots = (arr, cx, cy) => {
+    const layDots = (arr, cx, cy, sx, sy) => {
+      const dx = sx == null ? STEP_X : sx;
+      const dy = sy == null ? STEP_Y : sy;
       const list = arr.slice(0, 3);
       list.forEach((o, i) => {
         const n = i - (list.length - 1) / 2;
         const dot = el('i', o.done ? 'dn' : '');
-        dot.style.left = (cx + n * STEP_X) + '%';
-        dot.style.top = (cy - n * STEP_Y) + '%';
+        dot.style.left = (cx + n * dx) + '%';
+        dot.style.top = (cy - n * dy) + '%';
         dot.style.setProperty('--dc', store.cat(o.category).color);
         bands.appendChild(dot);
       });
     };
-    layDots(slots.am, 34, 20);
+    // 早上那组往下、往右挪一点：格子左上角是日期数字，点不能压在数字上
+    layDots(slots.am, 46, 30, 9, 4.5);
     layDots(slots.pm, 50, 50);
     layDots(slots.ev, 66, 80);
     cell.appendChild(bands);
