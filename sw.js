@@ -1,6 +1,6 @@
-/* 鏃ョ▼鏃ュ巻 路 Service Worker
-   鐩爣锛氳鍒?iPhone 涓诲睆 / 鐢佃剳妗岄潰鍚庤兘蹇€熸墦寮€锛屾柇缃戜篃鑳界湅宸叉湁鍐呭銆?*/
-const VERSION = 'v9';
+/* 閺冦儳鈻奸弮銉ュ坊 璺?Service Worker
+   閻╊喗鐖ｉ敍姘愁棅閸?iPhone 娑撹鐫?/ 閻絻鍓冲宀勬桨閸氬氦鍏樿箛顐︹偓鐔稿ⅵ瀵偓閿涘本鏌囩純鎴滅瘍閼崇晫婀呭鍙夋箒閸愬懎顔愰妴?*/
+const VERSION = 'v10';
 const CACHE = 'sched-' + VERSION;
 const SHELL = [
   '/',
@@ -41,11 +41,11 @@ self.addEventListener('fetch', (event) => {
   try { url = new URL(req.url); } catch (_) { return; }
   if (url.origin !== self.location.origin) return;
 
-  // 鍚屾鎺ュ彛姘歌繙璧扮綉缁滐紙浜戠鏁版嵁 / 璐﹀彿鎺ュ彛缁濅笉鑳借缂撳瓨锛?  if (url.pathname.startsWith('/api/')
+  // 閸氬本顒為幒銉ュ經濮樻瓕绻欑挧鎵秹缂佹粣绱欐禍鎴狀伂閺佺増宓?/ 鐠愶箑褰块幒銉ュ經缂佹繀绗夐懗鍊燁潶缂傛挸鐡ㄩ敍?  if (url.pathname.startsWith('/api/')
    || url.pathname.startsWith('/rest/')
    || url.pathname.startsWith('/auth/')) return;
 
-  // 鎵撳紑椤甸潰锛氱綉缁滀紭鍏堬紝鏂綉鍥為€€缂撳瓨
+  // 閹垫挸绱戞い鐢告桨閿涙氨缍夌紒婊€绱崗鍫礉閺傤厾缍夐崶鐐衡偓鈧紓鎾崇摠
   if (req.mode === 'navigate') {
     event.respondWith(
       fetch(req)
@@ -59,7 +59,7 @@ self.addEventListener('fetch', (event) => {
     return;
   }
 
-  // 闈欐€佹枃浠讹細缃戠粶浼樺厛锛堢粫杩?HTTP 缂撳瓨锛夛紝鎷夸笉鍒板啀閫€鍥炵紦瀛?  event.respondWith(
+  // 闂堟瑦鈧焦鏋冩禒璁圭窗缂冩垹绮舵导妯哄帥閿涘牏绮潻?HTTP 缂傛挸鐡ㄩ敍澶涚礉閹峰じ绗夐崚鏉垮晙闁偓閸ョ偟绱︾€?  event.respondWith(
     fetch(req)
       .then((res) => {
         if (res && res.ok) {
