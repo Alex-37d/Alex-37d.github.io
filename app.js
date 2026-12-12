@@ -2790,7 +2790,16 @@ async function init() {
   if (askNew) setTimeout(() => focusQuick(), 400);
 
   if ('serviceWorker' in navigator && location.protocol.startsWith('http')) {
-    navigator.serviceWorker.register('/sw.js').catch(() => {});
+    // 新版本装好后自动刷一次，省得看到旧页面
+    navigator.serviceWorker.addEventListener('controllerchange', () => {
+      try {
+        if (sessionStorage.getItem('sw.reload')) return;
+        sessionStorage.setItem('sw.reload', '1');
+      } catch (_) {}
+      location.reload();
+    });
+    navigator.serviceWorker.register('/sw.js', { updateViaCache: 'none' }).catch(() => {});
+    setTimeout(() => { try { sessionStorage.removeItem('sw.reload'); } catch (_) {} }, 6000);
   }
   window.addEventListener('beforeinstallprompt', (e) => { e.preventDefault(); window.__deferredPrompt = e; });
 }
