@@ -948,11 +948,13 @@ function renderPanel() {
 }
 
 /** 这一天「可自由利用的时间」：上午 / 下午 / 晚上，每段用「从几点到几点」选，
-    选完自动算出这段有多长，显示在两个时间框后面 */
+    选完自动算出这段有多长，显示在两个时间框后面，最下面再汇总一天 */
 function panelDayFree(ds) {
   const note = dayNoteOf(ds);
   const wrap = el('div', 'dayfree');
   wrap.appendChild(el('div', 'dfh', '可自由利用的时间'));
+  const getters = [];
+  let refreshTotal = () => {};
   for (const pair of FREE_KEYS) {
     const key = pair[0];
     const label = pair[1];
@@ -968,21 +970,17 @@ function panelDayFree(ds) {
         if (r) saveDayNote(ds, key, r.s + '-' + r.e);
       }
     }
-    // 只保留 20 分钟一档（老数据里的 :30 / :50 也归到最近的 20 分）
-    if (r) {
-      const s2 = hhmm(toMin(r.s));
-      const e2 = hhmm(toMin(r.e));
-      if (s2 !== r.s || e2 !== r.e) {
-        const fixed = toMin(e2) > toMin(s2) ? { s: s2, e: e2, min: toMin(e2) - toMin(s2) } : null;
-        r = fixed;
-        if (fixed) saveDayNote(ds, key, fixed.s + '-' + fixed.e);
-      }
+    // 分钟只有 00 / 20 / 40 三档；已经存着的其它分钟原样列出来，绝不改数据
+    const mins = ['00', '20', '40'];
+    for (const v of [r ? r.s : '', r ? r.e : '']) {
+      const m = v ? v.slice(3, 5) : '';
+      if (m && mins.indexOf(m) < 0) mins.push(m);
     }
+    mins.sort();
 
     const row = el('div', 'dfrow');
     row.appendChild(el('span', 'dfl', label));
     const timeBox = el('div', 'dftime');
-    // 分钟只有 00 / 20 / 40 三档，所以不用系统的时间弹窗（它什么都列）
     const mkHour = (val, aria) => {
       const s = document.createElement('select');
       s.className = 'dfs';
@@ -1000,7 +998,7 @@ function panelDayFree(ds) {
       s.className = 'dfs dfsm';
       s.setAttribute('aria-label', label + aria + '的分钟');
       s.appendChild(new Option('--', ''));
-      for (const v of ['00', '20', '40']) s.appendChild(new Option(v, v));
+      for (const v of mins) s.appendChild(new Option(v, v));
       s.value = val ? val.slice(3, 5) : '';
       return s;
     };
@@ -1024,17 +1022,36 @@ function panelDayFree(ds) {
       const a = time(a1, a2);
       const b = time(b1, b2);
       const filled = [a1.value, a2.value, b1.value, b2.value].filter(Boolean).length;
-      if (!filled) { sum.textContent = ''; saveDayNote(ds, key, ''); return; }
-      if (!a || !b) { sum.textContent = '两头都选全'; saveDayNote(ds, key, ''); return; }
-      if (toMin(b) <= toMin(a)) { sum.textContent = '结束要晚于开始'; saveDayNote(ds, key, ''); return; }
+      if (!filled) { sum.textContent = ''; saveDayNote(ds, key, ''); refreshTotal(); return; }
+      if (!a || !b) { sum.textContent = '两头都选全'; saveDayNote(ds, key, ''); refreshTotal(); return; }
+      if (toMin(b) <= toMin(a)) { sum.textContent = '结束要晚于开始'; saveDayNote(ds, key, ''); refreshTotal(); return; }
       const val = a + '-' + b;
       const rr = rangeOf(val);
       sum.textContent = rr ? durText(rr.min) : '';
       saveDayNote(ds, key, val);
+      refreshTotal();
     };
     for (const sel of [a1, a2, b1, b2]) sel.addEventListener('change', commit);
+    getters.push(() => {
+      const a = time(a1, a2);
+      const b = time(b1, b2);
+      return a && b && toMin(b) > toMin(a) ? toMin(b) - toMin(a) : 0;
+    });
     wrap.appendChild(row);
   }
+
+  // 一天的汇总
+  const foot = el('div', 'dfoot');
+  foot.appendChild(el('span', 'dfl', '合计'));
+  const total = el('span', 'dfsum dfsumall');
+  foot.appendChild(total);
+  refreshTotal = () => {
+    const mins = getters.reduce((n, g) => n + g(), 0);
+    total.textContent = mins > 0 ? durText(mins) : '';
+    foot.hidden = !(mins > 0);
+  };
+  refreshTotal();
+  wrap.appendChild(foot);
   return wrap;
 }
 
