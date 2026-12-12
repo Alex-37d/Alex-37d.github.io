@@ -252,7 +252,14 @@ const taskPillName = (t) => (isReview(t) ? RV_SHORT[slotOf(t)] : store.cat(t.cat
 /* ---- 每天一条「可自由利用的时间」：上午 / 下午 / 晚上 ----
    存成一条 kind=daynote 的隐藏记录，这样能跟着云端同步，也不会出现在任务列表里 */
 const FREE_KEYS = [['am', '上午'], ['pm', '下午'], ['ev', '晚上']];
-function dayNoteTask(ds) { return store.tasks.find((t) => isDayNote(t) && t.date === ds) || null; }
+function dayNoteTask(ds) {
+  let best = null;
+  for (const t of store.tasks) {
+    if (!isDayNote(t) || t.date !== ds) continue;
+    if (!best || String(t.updatedAt) > String(best.updatedAt)) best = t;
+  }
+  return best;
+}
 function dayNoteOf(ds) {
   const t = dayNoteTask(ds);
   if (!t) return {};
@@ -843,7 +850,8 @@ function renderPanel() {
 
   const body = dom.panelBody;
   body.innerHTML = '';
-  if (state.mode !== 'review') body.appendChild(panelDayFree(ds));
+  // 这一栏计划表和回顾表共用同一份数据：在哪边改，另一边看到的都一样
+  body.appendChild(panelDayFree(ds));
   const list = occInRange(ds, ds, { includeDone: true });
   const open = list.filter((o) => !o.done);
   const done = list.filter((o) => o.done);
