@@ -1061,6 +1061,15 @@ function brushFill(fromDs, targets) {
       store.upsert(back);
       pushTask(back);
     }
+    // 先把目标那几天刷上去的空闲时间清掉，再放回原来的
+    for (const ds of targets) {
+      const cur = dayNoteOf(ds);
+      if (cur.am || cur.pm || cur.ev) {
+        saveDayNote(ds, 'am', '');
+        saveDayNote(ds, 'pm', '');
+        saveDayNote(ds, 'ev', '');
+      }
+    }
     for (const nb of noteBefore) {
       saveDayNote(nb.ds, 'am', nb.prev.am || '');
       saveDayNote(nb.ds, 'pm', nb.prev.pm || '');
