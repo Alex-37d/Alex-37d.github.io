@@ -2,7 +2,7 @@
    只为两件事服务：装到主屏幕后能离线打开、静态文件不被旧缓存卡住�?   · 页面导航：网络优先，失败时用缓存兜底
    · 其他同源文件：网络优先，成功就顺手更新缓�?   · 跨域请求（Supabase �?/rest/ /auth/ 等）：一律不管，直接放过
 */
-const VERSION = 'v40';
+const VERSION = 'v41';
 const CACHE = 'sched-' + VERSION;
 const SHELL = [
   '/',

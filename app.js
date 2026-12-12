@@ -280,8 +280,7 @@ function durText(mins) {
   if (!h) return m + ' 分钟';
   return m ? h + ' 小时 ' + m + ' 分' : h + ' 小时';
 }
-/** 老数据是「3」或「3 小时」这样的纯时长，换成这种写法等于多少分钟 */
-function legacyMinutes(v) {
+/** 老数据是「3」或「3 小时」这样的纯时长，换成这种写法等于多少分钟 */function legacyMinutes(v) {
   const s = String(v || '').trim();
   if (!s) return 0;
   let m = /^(\d+(?:\.\d+)?)\s*(?:个)?(?:小时|h)$/i.exec(s);
@@ -299,6 +298,67 @@ function freeLabel(v) {
   const r = rangeOf(v);
   if (r) return durText(r.min);
   return String(v || '').trim();
+}
+
+/* ---- 计划使用时间：对话框里那两个「时:分」下拉 ---- */
+const PLAN_HOURS = (() => {
+  const a = [];
+  for (let h = 6; h <= 23; h++) a.push(String(h).padStart(2, '0'));
+  return a;
+})();
+const PLAN_MINS = ['00', '20', '40'];
+function fillPlanSelects() {
+  const spec = [['planH1', PLAN_HOURS], ['planM1', PLAN_MINS], ['planH2', PLAN_HOURS], ['planM2', PLAN_MINS]];
+  for (const pair of spec) {
+    const sel = $('#' + pair[0]);
+    if (!sel) continue;
+    sel.innerHTML = '';
+    sel.appendChild(new Option('--', ''));
+    for (const v of pair[1]) sel.appendChild(new Option(v, v));
+  }
+}
+function ensureOpt(sel, val) {
+  if (!sel || !val) return;
+  for (const o of sel.options) if (o.value === val) return;
+  sel.appendChild(new Option(val, val));
+}
+function planValue() {
+  const h1 = $('#planH1').value, m1 = $('#planM1').value;
+  const h2 = $('#planH2').value, m2 = $('#planM2').value;
+  return {
+    start: h1 && m1 ? h1 + ':' + m1 : '',
+    end: h2 && m2 ? h2 + ':' + m2 : ''
+  };
+}
+function syncPlanSum() {
+  const sum = $('#planSum');
+  if (!sum) return;
+  const v = planValue();
+  if (!v.start) { sum.textContent = ''; return; }
+  if (!v.end) { sum.textContent = '到几点？'; return; }
+  const d = toMin(v.end) - toMin(v.start);
+  sum.textContent = d > 0 ? durText(d) : '结束要晚于开始';
+}
+function setPlanTime(start, end) {
+  const a = String(start || '').split(':');
+  const b = String(end || '').split(':');
+  const h1 = a[0] || '', m1 = a[1] || '', h2 = b[0] || '', m2 = b[1] || '';
+  ensureOpt($('#planH1'), h1); ensureOpt($('#planH2'), h2);
+  ensureOpt($('#planM1'), m1); ensureOpt($('#planM2'), m2);
+  $('#planH1').value = h1; $('#planM1').value = m1;
+  $('#planH2').value = h2; $('#planM2').value = m2;
+  syncPlanSum();
+}
+function planChanged() {
+  // 只选了小时，分钟默认 00
+  for (const pair of [['planH1', 'planM1'], ['planH2', 'planM2']]) {
+    const h = $('#' + pair[0]), m = $('#' + pair[1]);
+    if (h && m && h.value && !m.value) m.value = '00';
+  }
+  syncPlanSum();
+  const v = planValue();
+  if (v.start) setSlot(slotOf({ time: v.start }));
+  else syncSlotHint();
 }
 function dayNoteTask(ds) {
   let best = null;
@@ -1027,6 +1087,8 @@ function panelDayFree(ds) {
     row.appendChild(sum);
 
     const commit = () => {
+      // 只选了小时，分钟默认 00
+      for (const pair of [[a1, a2], [b1, b2]]) if (pair[0].value && !pair[1].value) pair[1].value = '00';
       const a = time(a1, a2);
       const b = time(b1, b2);
       const filled = [a1.value, a2.value, b1.value, b2.value].filter(Boolean).length;
@@ -1428,6 +1490,7 @@ function openEditor(prefill) {
   $('#fId').value = task ? task.id : '';
   $('#fTitle').value = task ? task.title : (p.title || '');
   $('#fDate').value = task ? task.date : (p.date || state.selected);
+  setPlanTime(task ? task.time || '' : (p.time || ''), task ? task.end || '' : (p.end || ''));
   setSlot(task ? slotOf(task) : (p.slot || (p.time ? slotOf({ time: p.time }) : (review ? 'am' : 'day'))));
   const pri = task ? task.priority : 1;
   $$('#fPri input').forEach((r) => { r.checked = Number(r.value) === pri; });
@@ -1509,6 +1572,14 @@ function setSlot(s) {
 }
 /* 换了时间段，提示跟着变 */
 function slotPicked() {
+  if ($('#taskDlg').classList.contains('review')) { syncSlotHint(); return; }
+  if (currentSlot() === 'day') {
+    setPlanTime('', '');            // 全天就不需要具体起止
+  } else {
+    const v = planValue();
+    const s = v.start ? slotOf({ time: v.start }) : '';
+    if (s && s !== currentSlot()) { setSlot(s); return; }
+  }
   syncSlotHint();
 }
 
@@ -1541,10 +1612,9 @@ function collectForm() {
     title: $('#fTitle').value.trim() || '未命名',
     notes: $('#fNote').value,
     date: $('#fDate').value || todayISO(),
-    // 「具体几点」已经去掉了：编辑老任务时把原来填的时间留着，别弄丢
-    time: review ? '' : (old ? old.time || '' : ''),
+    time: review ? '' : planValue().start,
     slot: currentSlot(),
-    end: review ? '' : (old ? old.end || '' : ''),
+    end: review ? '' : planValue().end,
     category: catInput ? catInput.value : (old ? old.category : (store.settings.lastCat || 'self')),
     priority: review ? 1 : (Number(($('#fPri input:checked') || {}).value) || 0),
     repeat: review ? { freq: 'none', interval: 1, until: '' } : { freq, interval: Number($('#fRepInt').value) || 1, until: freq === 'none' ? '' : ($('#fRepUntil').value || '') },
@@ -2334,6 +2404,8 @@ function bindEvents() {
     toast('已添加：' + task.title, '撤销', () => { store.remove(task.id); pushDelete(task.id); render(); }, 5000);
   });
   $('#fSlot').addEventListener('change', slotPicked);
+  fillPlanSelects();
+  for (const id of ['planH1', 'planM1', 'planH2', 'planM2']) $('#' + id).addEventListener('change', planChanged);
   $('#fDate').addEventListener('input', syncSlotHint);
   $('#fDate').addEventListener('change', syncSlotHint);
   $('#panelClose').onclick = closePanel;
