@@ -88,6 +88,69 @@ const CAT_ALIAS = { study: 'class', life: 'rest', social: 'rest', default: 'rest
 const LEGACY_CAT = /^(study|life|social|default)$/;
 const fixCat = (id) => CAT_ALIAS[id] || id || 'rest';
 
+/* ---------------------------------------------------------------
+   撤销（Ctrl+Z）：数据真的变了才记一份快照，最多留 10 步。
+   连着改的一串（比如刷一排格子、批量勾选）算一步。
+   --------------------------------------------------------------- */
+const UNDO_MAX = 10;
+const UNDO_GAP = 700;   // 相邻两次修改小于这个间隔，算同一个动作
+const undo = {
+  stack: [],
+  cur: '',
+  muted: 0,
+  batchUntil: 0,
+  snap() { return JSON.stringify({ t: store.tasks, c: store.categories }); },
+  reset() { this.stack.length = 0; this.cur = this.snap(); this.batchUntil = 0; },
+  record() {
+    if (this.muted) return;
+    const now = this.snap();
+    if (now === this.cur) return;          // 没变，不算一步
+    const t = Date.now();
+    if (t > this.batchUntil) {             // 新动作：把改动前的样子存起来
+      if (this.cur) {
+        this.stack.push(this.cur);
+        while (this.stack.length > UNDO_MAX) this.stack.shift();
+      }
+      this.batchUntil = t + UNDO_GAP;
+    }
+    this.cur = now;
+  }
+};
+
+/** 时间戳字符串 → 毫秒；ISO 的 Z 和 +00:00 两种写法都能比 */
+const tsOf = (v) => { const t = Date.parse(String(v || '')); return Number.isFinite(t) ? t : 0; };
+
+/** 撤销上一步。返回有没有真的撤 */
+function undoStep() {
+  if (!undo.stack.length) { toast('没有可撤销的操作了'); return false; }
+  const snap = JSON.parse(undo.stack.pop());
+  const before = new Map(store.tasks.map((t) => [t.id, t]));
+  const nowIso = new Date().toISOString();
+  undo.muted++;                            // 恢复本身不能再记一步
+  try {
+    if (Array.isArray(snap.c) && snap.c.length) store.categories = snap.c;
+    store.tasks = (snap.t || []).map(sanitize);
+    // 撤销回来的改成新的时间戳，不然云端的旧记录（或删除标记）会把它盖回去
+    for (const t of store.tasks) {
+      const old = before.get(t.id);
+      if (!old || JSON.stringify(old) !== JSON.stringify(t)) t.updatedAt = nowIso;
+    }
+    store.save();
+  } finally { undo.muted--; }
+  undo.cur = undo.snap();
+  undo.batchUntil = 0;
+  if (sync.base()) {                       // 让撤销结果同步到云端 / 其它设备
+    const keep = new Set(store.tasks.map((t) => t.id));
+    for (const id of before.keys()) if (!keep.has(id)) sync.pending.add(id + '#del');
+    for (const id of keep) sync.pending.add(id);
+    if (sync.rememberIds) sync.rememberIds();
+    sync.flush();
+  }
+  render();
+  toast(undo.stack.length ? '已撤销，还能再撤 ' + undo.stack.length + ' 步' : '已撤销');
+  return true;
+}
+
 const store = {
   tasks: [],
   categories: DEFAULT_CATEGORIES.slice(),
@@ -117,6 +180,7 @@ const store = {
     } catch (err) { console.warn('读取本地数据失败', err); }
   },
   save() {
+    undo.record();                       // 撤销栈：先记下改动前的样子
     try {
       localStorage.setItem(LS_DATA, JSON.stringify({ tasks: this.tasks, categories: this.categories, savedAt: new Date().toISOString() }));
     } catch (err) {
@@ -2067,7 +2131,16 @@ function applyRemote(data) {
   for (const raw of data.tasks || []) {
     if (!raw || !raw.id) continue;
     if (blocked.has(raw.id)) continue; // 已被上面判了死刑，别又灌回来
-    if (raw.deleted) { if (byId.delete(raw.id)) changed = true; continue; }
+    if (raw.deleted) {
+      const cur = byId.get(raw.id);
+      // 本机这份比「删除」还新（比如刚 Ctrl+Z 撤销了删除）：留着，下次推上去
+      if (cur && tsOf(cur.updatedAt) > tsOf(raw.updatedAt)) {
+        sync.pending.add(raw.id);
+        continue;
+      }
+      if (byId.delete(raw.id)) changed = true;
+      continue;
+    }
     const cur = byId.get(raw.id);
     if (!cur || String(raw.updatedAt || '') > String(cur.updatedAt || '')) {
       byId.set(raw.id, sanitize(raw));
@@ -2087,6 +2160,8 @@ function applyRemote(data) {
   sync.rememberIds();
   store.saveSettings();
   store.save();
+  // 远端合并进来的改动不算「我刚做的操作」，不进撤销栈
+  undo.cur = undo.snap();
   return changed;
 }
 
@@ -2309,7 +2384,7 @@ const cloudSync = {
     if (!this.base()) return false;
     try {
       if (!(await SB.ready())) { this.online = false; this.setStatus('', '未登录'); return false; }
-      const rows = await SB.rest('/rest/v1/cal_tasks?select=id,payload,deleted&order=updated_at.asc&limit=5000');
+      const rows = await SB.rest('/rest/v1/cal_tasks?select=id,payload,deleted,updated_at&order=updated_at.asc&limit=5000');
       let profile = null;
       try {
         const p = await SB.rest('/rest/v1/cal_profile?select=categories,updated_at&limit=1');
@@ -2318,7 +2393,7 @@ const cloudSync = {
 
       const data = { tasks: [], profile };
       for (const r of rows || []) {
-        if (r.deleted) data.tasks.push({ id: r.id, deleted: true });
+        if (r.deleted) data.tasks.push({ id: r.id, deleted: true, updatedAt: r.updated_at || '' });
         else if (r.payload) data.tasks.push(Object.assign({}, r.payload, { id: r.id }));
       }
       const changed = applyRemote(data);
@@ -2978,6 +3053,12 @@ function bindEvents() {
   // 键盘（桌面）
   document.addEventListener('keydown', (e) => {
     const tag = (e.target.tagName || '').toLowerCase();
+    // Ctrl+Z（Mac 上 ⌘+Z）：撤销上一步，最多 10 步。正在输入框里打字时留给浏览器自己撤
+    if ((e.ctrlKey || e.metaKey) && !e.shiftKey && !e.altKey && (e.key === 'z' || e.key === 'Z')) {
+      const typing = tag === 'input' || tag === 'textarea' || e.target.isContentEditable;
+      if (!typing && !document.querySelector('dialog[open]')) { e.preventDefault(); undoStep(); }
+      return;
+    }
     if (tag === 'input' || tag === 'textarea' || tag === 'select' || e.target.isContentEditable) {
       if (e.key === 'Escape' && state.panelOpen) closePanel();
       return;
@@ -3138,6 +3219,7 @@ async function init() {
   }
   sync.rememberIds();
   ensureCats();
+  undo.reset();                     // 启动时的数据（含示例任务、远端拉下来的）不算撤销步骤
 
   startSyncLoop();
   firstRunTip();
