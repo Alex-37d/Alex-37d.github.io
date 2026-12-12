@@ -288,19 +288,21 @@ function repeatShort(task) {
 }
 const isRepeating = (task) => !!(task.repeat && task.repeat.freq !== 'none');
 
-/* 一天分三段：早上 7:30–11:55，下午 13:20–17:55，晚上 18:30–22:30。
-   填了开始时间就按时间归段；只选了时间段没填时间的，按选的那段算；都没有算「全天」。 */
+/* 一天分三段：早上 7:30–11:55，下午 13:20–17:55，晚上 18:00–22:30。
+   对话框里选了哪一段就放哪一段（点了「晚上」就一定进晚上那一格）；
+   没选过才按开始时间猜；都没有算「全天」。 */
 const SLOT_CN = { am: '早上', pm: '下午', ev: '晚上', day: '全天' };
 function slotOf(task) {
+  const s = (task && task.slot) || '';
+  if (/^(am|pm|ev|day)$/.test(s)) return s;
   const t = (task && task.time) || '';
   if (/^\d{2}:\d{2}$/.test(t)) {
     const h = Number(t.slice(0, 2)) + Number(t.slice(3)) / 60;
     if (h < 12) return 'am';
-    if (h < 18.5) return 'pm';
+    if (h < 18) return 'pm';
     return 'ev';
   }
-  const s = (task && task.slot) || '';
-  return /^(am|pm|ev)$/.test(s) ? s : 'day';
+  return 'day';
 }
 
 /* ---- 回顾表：同样分三格，但三格的含义换成回顾的三类 ---- */
@@ -2073,7 +2075,7 @@ function setSlot(s) {
   if (r) r.checked = true;
   syncSlotHint();
 }
-/* 换了时间段，提示跟着变 */
+/* 换了时间段，提示跟着变。点了哪一段就放哪一段：不再拿计划时间把你拽回去 */
 function slotPicked() {
   if ($('#taskDlg').classList.contains('review')) { syncSlotHint(); return; }
   if (planAutoFill && !planTouch) {
@@ -2083,10 +2085,6 @@ function slotPicked() {
   }
   if (currentSlot() === 'day') {
     setPlanTime('', '');            // 全天就不需要具体起止
-  } else {
-    const v = planValue();
-    const s = v.start ? slotOf({ time: v.start }) : '';
-    if (s && s !== currentSlot()) { setSlot(s); return; }
   }
   syncSlotHint();
 }
