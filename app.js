@@ -1008,41 +1008,70 @@ function startFill(fromDs, handle) {
   window.addEventListener('pointercancel', stop);
 }
 
+/* 刷 = 那几天变成和这一天一样：
+   原样照抄（任务 + 可自由利用的时间），目标那几天原来的内容先清掉。
+   这一天是空的，就等于把那几天清空。 */
 function brushFill(fromDs, targets) {
   const src = store.tasks.filter((t) => t.date === fromDs && !isDayNote(t) && !isRepeating(t) && inMode(t));
   const note = dayNoteOf(fromDs);
   const hasNote = !!(note.am || note.pm || note.ev);
-  if (!src.length && !hasNote) { toast('这一天没有可刷的内容'); return; }
+
+  const removed = [];    // 被清掉的任务，撤销时放回去
+  const noteBefore = []; // 被清掉的自由时间
+  const clearDay = (ds) => {
+    for (const t of store.tasks.filter((x) => x.date === ds && !isDayNote(x) && !isRepeating(x) && inMode(x))) {
+      removed.push(Object.assign({}, t));
+      store.remove(t.id);
+      pushDelete(t.id);
+    }
+    const prev = dayNoteOf(ds);
+    if (prev.am || prev.pm || prev.ev) noteBefore.push({ ds, prev });
+    if (prev.am || prev.pm || prev.ev) {
+      saveDayNote(ds, 'am', '');
+      saveDayNote(ds, 'pm', '');
+      saveDayNote(ds, 'ev', '');
+    }
+  };
+  for (const ds of targets) clearDay(ds);
 
   const made = [];
-  const noteBefore = [];
-  for (const ds of targets) {
-    for (const t of src) {
-      const copy = sanitize(Object.assign({}, t, {
-        id: uid(), date: ds, done: false, doneAt: '', completedDates: [],
-        createdAt: new Date().toISOString(), updatedAt: new Date().toISOString()
-      }));
-      store.upsert(copy);
-      pushTask(copy);
-      made.push(copy.id);
-    }
-    if (hasNote) {
-      noteBefore.push({ ds, prev: dayNoteOf(ds) });
-      saveDayNote(ds, 'am', note.am || '');
-      saveDayNote(ds, 'pm', note.pm || '');
-      saveDayNote(ds, 'ev', note.ev || '');
+  if (src.length || hasNote) {
+    for (const ds of targets) {
+      for (const t of src) {
+        const copy = sanitize(Object.assign({}, t, {
+          id: uid(), date: ds, done: false, doneAt: '', completedDates: [],
+          createdAt: new Date().toISOString(), updatedAt: new Date().toISOString()
+        }));
+        store.upsert(copy);
+        pushTask(copy);
+        made.push(copy.id);
+      }
+      if (hasNote) {
+        saveDayNote(ds, 'am', note.am || '');
+        saveDayNote(ds, 'pm', note.pm || '');
+        saveDayNote(ds, 'ev', note.ev || '');
+      }
     }
   }
   render();
-  toast(`已刷到 ${targets.length} 天（${made.length} 条任务）`, '撤销', () => {
+  const undo = () => {
     for (const id of made) { store.remove(id); pushDelete(id); }
+    for (const t of removed) {
+      const back = sanitize(Object.assign({}, t, { updatedAt: new Date().toISOString() }));
+      store.upsert(back);
+      pushTask(back);
+    }
     for (const nb of noteBefore) {
       saveDayNote(nb.ds, 'am', nb.prev.am || '');
       saveDayNote(nb.ds, 'pm', nb.prev.pm || '');
       saveDayNote(nb.ds, 'ev', nb.prev.ev || '');
     }
     render();
-  }, 7000);
+  };
+  const label = !src.length && !hasNote
+    ? `已清空 ${targets.length} 天`
+    : `已刷到 ${targets.length} 天（${made.length} 条任务）`;
+  toast(label, '撤销', undo, 7000);
 }
 
 function panelRow(o) {
