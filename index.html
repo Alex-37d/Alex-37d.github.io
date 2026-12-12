@@ -1,4 +1,4 @@
-﻿<!doctype html>
+<!doctype html>
 <html lang="zh-CN">
 <head>
 <meta charset="utf-8">
@@ -136,7 +136,7 @@ svg.i{ display:inline-block; width:1.15em; height:1.15em; vertical-align:-.18em;
 .viewtabs{ display:flex; background:var(--surface-3); border-radius:10px; padding:3px; gap:2px; }
 .viewtabs button{
   border:0; background:transparent; color:var(--text-2); padding:6px 12px; border-radius:8px;
-  font-size:13.5px; font-weight:600; cursor:pointer; transition:background .15s, color .15s, box-shadow .15s;
+  font-size:13.5px; font-weight:600; cursor:pointer; white-space:nowrap; transition:background .15s, color .15s, box-shadow .15s;
 }
 .viewtabs button:hover{ color:var(--text); }
 .viewtabs button[aria-selected="true"]{ background:var(--surface); color:var(--text); box-shadow:var(--shadow-1); }
@@ -601,10 +601,79 @@ dialog::backdrop{ background:rgba(9,14,24,.5); -webkit-backdrop-filter:blur(2px)
   text-align:center; padding:5px; padding-bottom:calc(5px + var(--safe-b)); }
 @media (min-width:1040px){ .offline-bar{ left:auto; right:14px; bottom:14px; border-radius:8px; padding:5px 12px; } }
 
+/* ============================================================
+   延后 / 远景
+   ============================================================ */
+.modetabs button[data-mode="defer"][aria-selected="true"]{ color:#d98324; }
+.modetabs button[data-mode="vision"][aria-selected="true"]{ color:#0d9488; }
+@media (max-width: 560px){
+  .modetabs button{ padding:6px 7px; font-size:12.5px; }
+  /* 手机上搜索框单独占一行，别被挤成一个图标 */
+  .searchwrap{ flex:1 1 100%; }
+  .searchwrap input, .searchwrap input:focus{ width:100%; }
+}
+body.vision-mode .panel{ display:none; }
+@media (min-width: 1040px){ body.vision-mode .app{ grid-template-columns:minmax(0,1fr); } }
+.badge-defer{ font-size:10px; color:#d98324; border:1px solid currentColor; border-radius:99px; padding:0 6px; height:17px; display:inline-flex; align-items:center; gap:2px; flex:0 0 auto; }
+.i-btn.on{ color:var(--warn); background:var(--surface-3); }
+#taskDlg.vision .plan-only, #taskDlg.vision .slot-only{ display:none; }
+#taskDlg.vision #endDateWrap{ display:flex; }
+
+/* 搜索结果上方：范围（本周 / 本月）+ 前后箭头 + 只看将做 */
+.searchres .srbar{ display:flex; align-items:center; gap:8px; flex-wrap:wrap; padding-bottom:10px; border-bottom:1px solid var(--line); margin-bottom:6px; }
+.srseg{ display:flex; background:var(--surface-3); border-radius:9px; padding:3px; gap:2px; }
+.srbtn{ border:0; background:transparent; color:var(--text-2); padding:5px 11px; border-radius:7px; font-size:12.5px; font-weight:650; cursor:pointer; }
+.srbtn:hover{ color:var(--text); }
+.srbtn.on{ background:var(--surface); color:var(--text); box-shadow:var(--shadow-1); }
+.srnave{ display:flex; align-items:center; gap:3px; background:var(--surface); border:1px solid var(--line); border-radius:9px; padding:2px; box-shadow:var(--shadow-1); }
+.srnav{ width:26px; height:26px; border-radius:7px; border:0; background:transparent; color:var(--text-2); cursor:pointer; font-size:9px; line-height:1; }
+.srnav:hover{ background:var(--surface-3); color:var(--text); }
+.srlbl{ font-size:12px; color:var(--text-2); font-variant-numeric:tabular-nums; padding:0 3px; white-space:nowrap; }
+.srsw{ font-size:12px; margin-left:auto; }
+.srsw span{ font-size:12px; color:var(--text-2); }
+.srline.done .tt{ text-decoration:line-through; opacity:.55; }
+.srline .tag{ flex:0 0 auto; font-size:10px; color:var(--text-3); border:1px solid var(--line-strong); border-radius:99px; padding:0 6px; height:17px; display:inline-flex; align-items:center; }
+
+/* 远景规划：以一周为刻度的横向时间轴 */
+#view-vision{ padding:12px; }
+.vis-scroll{ overflow-x:auto; overflow-y:hidden; -webkit-overflow-scrolling:touch; }
+.vis{ padding:0 2px 8px; }
+.vis-head{ display:grid; grid-template-columns:132px minmax(0,1fr); gap:10px; align-items:end; padding:2px 0 6px; border-bottom:1px solid var(--line-strong); }
+.vis-nh b{ display:block; font-size:11.5px; font-weight:700; color:var(--text-3); }
+.vis-nh span{ display:block; font-size:10.5px; color:var(--text-3); font-variant-numeric:tabular-nums; }
+.vis-axis{ position:relative; height:30px; }
+.vtick{ position:absolute; bottom:2px; transform:translateX(-50%); font-size:10.5px; color:var(--text-3);
+  font-variant-numeric:tabular-nums; white-space:nowrap; font-weight:600; }
+.vtick.first{ transform:none; }
+.vtick.we{ color:#e0788f; }
+.vnowlab{ position:absolute; top:0; transform:translateX(-50%); font-size:10px; font-weight:700; color:var(--warn); white-space:nowrap; }
+.vis-row{ display:grid; grid-template-columns:132px minmax(0,1fr); gap:10px; align-items:center; padding:3px 0; border-radius:8px; cursor:pointer; }
+.vis-row:hover{ background:var(--surface-2); }
+.vis-name{ min-width:0; padding-left:4px; }
+.vis-name b{ display:block; font-size:12.5px; font-weight:650; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+.vis-name span{ display:block; font-size:10.5px; color:var(--text-3); font-variant-numeric:tabular-nums; }
+.vis-track{ position:relative; height:28px; border-radius:7px;
+  background-image:repeating-linear-gradient(to right, var(--mline) 0 1px, transparent 1px calc(100% / var(--weeks, 8))); }
+.vis-row:hover .vis-track{ background-color:color-mix(in srgb, var(--surface-2) 70%, transparent); }
+.vis-bar{ position:absolute; top:4px; height:20px; border-radius:5px; overflow:hidden;
+  display:flex; align-items:center; padding:0 6px; font-size:10.5px; font-weight:650;
+  color:var(--chip-c, var(--accent)); white-space:nowrap;
+  background:var(--soft, var(--accent-soft)); border-left:3px solid var(--c, var(--accent));
+  box-shadow:inset 0 0 0 1px color-mix(in srgb, var(--c, var(--accent)) 22%, transparent); }
+.vis-bar.past{ opacity:.45; }
+.vis-bar.live{ box-shadow:inset 0 0 0 1.5px var(--c, var(--accent)); }
+.vnow{ position:absolute; top:-2px; bottom:-2px; width:1.5px; background:var(--warn); opacity:.7; pointer-events:none; }
+@media (max-width: 560px){
+  .vis-head, .vis-row{ grid-template-columns:88px minmax(0,1fr); gap:6px; }
+  .vis-nh b, .vis-nh span{ font-size:10px; }
+  .vis-name b{ font-size:11.5px; }
+  .vis-name span{ display:none; }
+}
+
 /* 打印：只留月历，方便贴墙上 */
 @media print{
   :root{ --bg:#fff; --surface:#fff; --surface-2:#fff; --surface-3:#fff; --line:#bbb; --text:#000; --text-2:#333; --text-3:#666; }
-  .topbar,.toolbar,.fab,.panel,.toasts,.offline-bar,.scrim,.loading,#view-week,#view-agenda,#view-year,#view-search{ display:none !important; }
+  .topbar,.toolbar,.fab,.panel,.toasts,.offline-bar,.scrim,.loading,#view-week,#view-agenda,#view-year,#view-search,#view-vision{ display:none !important; }
   .app{ display:block; padding:0; }
   .stage{ padding:0; }
   .card{ border:0; box-shadow:none; }
@@ -655,9 +724,11 @@ dialog::backdrop{ background:rgba(9,14,24,.5); -webkit-backdrop-filter:blur(2px)
     <button role="tab" data-view="agenda" aria-selected="false" title="全部日程（A）">日程</button>
     <button role="tab" data-view="year" aria-selected="false" title="全年（Y）">年</button>
   </nav>
-  <nav class="modetabs" role="tablist" aria-label="计划表 / 回顾表">
+  <nav class="modetabs" role="tablist" aria-label="计划表 / 回顾表 / 延后 / 远景">
     <button role="tab" data-mode="plan" aria-selected="true" title="计划表（P）">计划</button>
     <button role="tab" data-mode="review" aria-selected="false" title="回顾表（R）">回顾</button>
+    <button role="tab" data-mode="defer" aria-selected="false" title="延后（D）">延后</button>
+    <button role="tab" data-mode="vision" aria-selected="false" title="远景规划（V）">远景</button>
   </nav>
   <button class="i-btn solid desk-add" id="btnAdd" hidden aria-label="新建任务">
     <svg class="i"><use href="#i-plus"/></svg><span style="font-size:13.5px;font-weight:650">新建</span>
@@ -698,6 +769,7 @@ dialog::backdrop{ background:rgba(9,14,24,.5); -webkit-backdrop-filter:blur(2px)
     <section class="card view agenda" id="view-agenda" aria-label="全部日程" hidden></section>
     <section class="card view year" id="view-year" aria-label="全年" hidden></section>
     <section class="card view searchres" id="view-search" aria-label="搜索结果" hidden></section>
+    <section class="card view visionwrap" id="view-vision" aria-label="远景规划" hidden></section>
   </main>
 
   <aside class="panel" id="panel" aria-label="当日详情">
@@ -741,8 +813,13 @@ dialog::backdrop{ background:rgba(9,14,24,.5); -webkit-backdrop-filter:blur(2px)
         <input type="text" id="fTitle" maxlength="200" placeholder="例如：给导师发周报" required autocomplete="off" enterkeyhint="next">
       </div>
       <div class="field">
-        <label for="fDate">哪一天</label>
+        <label for="fDate" id="fDateLabel">哪一天</label>
         <input type="date" id="fDate" required>
+      </div>
+      <div class="field vision-only" id="endDateWrap" hidden>
+        <label for="fEndDate">到哪天结束</label>
+        <input type="date" id="fEndDate">
+        <span class="hint">最少一天；在两个周一之间按比例画在时间轴上。</span>
       </div>
       <div class="field" id="repScopeWrap" hidden>
         <label>这条是重复任务</label>
@@ -750,9 +827,9 @@ dialog::backdrop{ background:rgba(9,14,24,.5); -webkit-backdrop-filter:blur(2px)
           <input type="radio" name="fscope" id="scopeOne" value="one" checked><label for="scopeOne">只改这一天</label>
           <input type="radio" name="fscope" id="scopeAll" value="all"><label for="scopeAll">整条重复都改</label>
         </div>
-        <span class="hint">「只改这一天」会把这天单独拿出来改，其它重复的日子不动。</span>
+        <span class="hint" id="scopeHint">「只改这一天」会把这天单独拿出来改，其它重复的日子不动。</span>
       </div>
-      <div class="field">
+      <div class="field slot-only">
         <label id="slotLabel">时间段</label>
         <div class="seg" id="fSlot">
           <input type="radio" name="fslot" id="slotAm" value="am"><label for="slotAm">早上</label>
@@ -808,6 +885,11 @@ dialog::backdrop{ background:rgba(9,14,24,.5); -webkit-backdrop-filter:blur(2px)
           </div>
         </div>
         <span class="hint" id="repHint"></span>
+      </div>
+      <div class="field plan-only" id="fDeferWrap">
+        <label>标记</label>
+        <label class="switch"><input type="checkbox" id="fDefer"><span>标记为延后（只做记号，日期不动）</span></label>
+        <span class="hint">标了延后的条目会同时出现在「延后」那一页，方便回头看哪些一直在拖。</span>
       </div>
       <div class="field">
         <label for="fNote">备注</label>
@@ -871,7 +953,9 @@ dialog::backdrop{ background:rgba(9,14,24,.5); -webkit-backdrop-filter:blur(2px)
         <div class="txt"><b>键盘快捷键</b></div>
         <div class="hint" style="line-height:2">
           <span class="kbd">N</span> 添加 · <span class="kbd">T</span> 今天 · <span class="kbd">←</span><span class="kbd">→</span> 翻页 ·
-          <span class="kbd">M</span><span class="kbd">W</span><span class="kbd">A</span><span class="kbd">Y</span> 切视图 · <span class="kbd">/</span> 搜索 · <span class="kbd">Esc</span> 关闭
+          <span class="kbd">M</span><span class="kbd">W</span><span class="kbd">A</span><span class="kbd">Y</span> 切视图 ·
+          <span class="kbd">P</span><span class="kbd">R</span><span class="kbd">D</span><span class="kbd">V</span> 计划/回顾/延后/远景 ·
+          <span class="kbd">/</span> 搜索 · <span class="kbd">Esc</span> 关闭
         </div>
       </div>
       <div class="setrow">
@@ -954,9 +1038,9 @@ dialog::backdrop{ background:rgba(9,14,24,.5); -webkit-backdrop-filter:blur(2px)
 
 <div class="loading" id="loading"><div class="lg"><img src="/icons/icon-192.png" alt=""><span>正在打开…</span></div></div>
 
-<script src="/config.js?v=45"></script>
-<script src="/sb.js?v=45"></script>
-<script src="/qr.js?v=45"></script>
-<script src="/app.js?v=45"></script>
+<script src="/config.js?v=46"></script>
+<script src="/sb.js?v=46"></script>
+<script src="/qr.js?v=46"></script>
+<script src="/app.js?v=46"></script>
 </body>
 </html>

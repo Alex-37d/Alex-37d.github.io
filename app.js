@@ -183,13 +183,16 @@ function sanitize(t) {
     : { freq: 'none', interval: 1, until: '' };
   return {
     id: t.id || uid(),
-    kind: t.kind === 'review' ? 'review' : (t.kind === 'daynote' ? 'daynote' : 'plan'),
+    kind: t.kind === 'review' ? 'review' : (t.kind === 'daynote' ? 'daynote' : (t.kind === 'vision' ? 'vision' : 'plan')),
     title: String(t.title || '未命名').slice(0, 200),
     notes: String(t.notes || '').slice(0, 5000),
     date: /^\d{4}-\d{2}-\d{2}$/.test(t.date || '') ? t.date : todayISO(),
     time: /^\d{2}:\d{2}$/.test(t.time || '') ? t.time : '',
     slot: /^(am|pm|ev|day)$/.test(t.slot || '') ? t.slot : '',
     end: /^\d{2}:\d{2}$/.test(t.end || '') ? t.end : '',
+    endDate: /^\d{4}-\d{2}-\d{2}$/.test(t.endDate || '') ? t.endDate : '',
+    deferred: !!t.deferred,
+    reopened: Array.isArray(t.reopened) ? t.reopened.filter((d) => /^\d{4}-\d{2}-\d{2}$/.test(d)).slice(-500) : [],
     category: fixCat(t.category),
     priority: clamp(Number(t.priority) || 0, 0, 3),
     done: !!t.done,
@@ -241,8 +244,19 @@ const RV_NAME = { am: '实际执行情况', pm: '反思', ev: '结构性调整',
 const RV_SHORT = { am: '实际执行', pm: '反思', ev: '结构性调整', day: '未分类' };
 const RV_COLOR = { am: '#0891b2', pm: '#d97706', ev: '#7c3aed', day: '#64748b' };
 const isReview = (t) => !!(t && t.kind === 'review');
-const inMode = (t) => isReview(t) === (state.mode === 'review');
 const isDayNote = (t) => !!(t && t.kind === 'daynote');
+const isVision = (t) => !!(t && t.kind === 'vision');
+/** 这条任务归哪一页：回顾 / 远景 / 延后（打了延后记号的计划任务）/ 计划 */
+const modeOf = (t) => (isReview(t) ? 'review' : isVision(t) ? 'vision' : (t && t.deferred ? 'defer' : 'plan'));
+/** 当前这一页显示哪些条目。延后页是计划里打了延后记号的那些，
+    计划页里它们照样在（记号只做标记，日期不动）。 */
+const inMode = (t) => {
+  const m = state.mode;
+  if (m === 'review') return isReview(t);
+  if (m === 'vision') return isVision(t);
+  if (isReview(t) || isVision(t)) return false;
+  return m === 'defer' ? !!t.deferred : true;
+};
 const slotName = (slot) => (state.mode === 'review' ? RV_NAME[slot] : SLOT_CN[slot]);
 function dotColor(t) {
   return isReview(t) ? (RV_COLOR[slotOf(t)] || RV_COLOR.day) : store.cat(t.category).color;
@@ -450,7 +464,15 @@ function taskOccurrences(task, fromISO, toISO) {
   return out;
 }
 
+/** 自动打勾：计划里的条目，过了那一天就算完成（想补做可以手动取消勾选） */
+function autoDoneOn(task, dateISO) {
+  if (!task || isReview(task) || isDayNote(task) || isVision(task)) return false;
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(dateISO || '')) return false;
+  if (dateISO >= todayISO()) return false;
+  return (task.reopened || []).indexOf(dateISO) < 0;
+}
 function isOccDone(task, dateISO) {
+  if (autoDoneOn(task, dateISO)) return true;
   return isRepeating(task) ? (task.completedDates || []).includes(dateISO) : !!task.done;
 }
 function makeOcc(task, dateISO) {
@@ -467,7 +489,7 @@ function occInRange(fromISO, toISO, opts) {
   const list = [];
   const q = o.filter ? o.filter.toLowerCase() : '';
   for (const t of store.tasks) {
-    if (isDayNote(t) || !inMode(t)) continue;
+    if (isDayNote(t) || isVision(t) || !inMode(t)) continue;
     if (q && !(t.title + ' ' + t.notes).toLowerCase().includes(q)) continue;
     for (const d of taskOccurrences(t, fromISO, toISO)) {
       const occ = makeOcc(t, d);
@@ -490,11 +512,14 @@ function cmpOcc(a, b) {
    --------------------------------------------------------------- */
 const state = {
   view: 'month',
-  mode: 'plan',        // plan = 计划表，review = 回顾表
+  mode: 'plan',        // plan = 计划表，review = 回顾表，defer = 延后，vision = 远景规划
   cursor: new Date(),
   selected: todayISO(),
   showDone: false,
   search: '',
+  searchRange: 'week',    // 搜索结果的范围：week = 本周，month = 本月
+  searchAnchor: '',       // 这一周 / 这一个月是哪段；空 = 跟着今天
+  searchUpcoming: false,  // 只显示将做任务（隐藏已经打勾的）
   panelOpen: false
 };
 
@@ -502,7 +527,7 @@ function updateUrl() {
   const u = new URL(location.href);
   u.searchParams.set('view', state.view);
   u.searchParams.set('d', iso(state.cursor));
-  if (state.mode === 'review') u.searchParams.set('mode', 'review'); else u.searchParams.delete('mode');
+  if (state.mode === 'plan') u.searchParams.delete('mode'); else u.searchParams.set('mode', state.mode);
   if (state.search) u.searchParams.set('q', state.search); else u.searchParams.delete('q');
   const next = u.pathname + u.search + u.hash;
   if (location.pathname + location.search + location.hash !== next) history.replaceState(null, '', next);
@@ -511,7 +536,8 @@ function readUrl() {
   const p = new URLSearchParams(location.search);
   const v = p.get('view');
   if (['month', 'week', 'agenda', 'year'].includes(v)) state.view = v;
-  if (p.get('mode') === 'review') state.mode = 'review';
+  const m = p.get('mode');
+  if (['review', 'defer', 'vision'].includes(m)) state.mode = m;
   const d = p.get('d');
   if (/^\d{4}-\d{2}-\d{2}$/.test(d || '')) { state.cursor = parseISO(d); state.selected = d; }
   const q = p.get('q');
@@ -544,18 +570,24 @@ function cacheDom() {
     stage: $('#stage'), panel: $('#panel'), panelBody: $('#panelBody'),
     monthGrid: $('#monthGrid'), monthHead: $('#monthHead'),
     viewMonth: $('#view-month'), viewWeek: $('#view-week'), viewAgenda: $('#view-agenda'),
-    viewYear: $('#view-year'), viewSearch: $('#view-search'),
+    viewYear: $('#view-year'), viewSearch: $('#view-search'), viewVision: $('#view-vision'),
     title: $('#periodTitle'), sub: $('#periodSub')
   });
 }
 
 function render() {
+  // 重画会把节点全换掉，浏览器会把页面滚回顶部；这里记住滚动位置，画完放回去
+  const sx = window.scrollX, sy = window.scrollY;
   $$('.viewtabs button').forEach((b) => b.setAttribute('aria-selected', String(b.dataset.view === state.view)));
   $$('.modetabs button').forEach((b) => b.setAttribute('aria-selected', String(b.dataset.mode === state.mode)));
   document.body.dataset.mode = state.mode;
-  [dom.viewMonth, dom.viewWeek, dom.viewAgenda, dom.viewYear, dom.viewSearch].forEach((v) => { v.hidden = true; });
+  const visionMode = state.mode === 'vision';
+  document.body.classList.toggle('vision-mode', visionMode);
+  [dom.viewMonth, dom.viewWeek, dom.viewAgenda, dom.viewYear, dom.viewSearch, dom.viewVision].forEach((v) => { v.hidden = true; });
   if (state.search.trim()) {
     dom.viewSearch.hidden = false; renderSearch();
+  } else if (visionMode) {
+    dom.viewVision.hidden = false; renderVision();
   } else if (state.view === 'week') {
     dom.viewWeek.hidden = false; renderWeek();
   } else if (state.view === 'agenda') {
@@ -568,15 +600,32 @@ function render() {
   renderPanel();
   updateHeader();
   updateUrl();
-  requestAnimationFrame(layoutStage);
+  if (Math.abs(window.scrollY - sy) > 1) window.scrollTo(sx, sy);
+  requestAnimationFrame(() => {
+    layoutStage();
+    if (Math.abs(window.scrollY - sy) > 1) window.scrollTo(sx, sy);
+  });
 }
 
 function updateHeader() {
   const c = state.cursor;
   const weekStart = startOfWeek(c);
+  if (state.search.trim()) {
+    const sp = searchSpan();
+    const n = occInRange(sp.s, sp.e, { includeDone: !state.searchUpcoming, filter: state.search.trim() }).length;
+    dom.title.textContent = '搜索';
+    dom.sub.textContent = `${sp.label} · ${n} 项`;
+    return;
+  }
+  if (state.mode === 'vision') {
+    const n = store.tasks.filter(isVision).length;
+    dom.title.textContent = '远景规划';
+    dom.sub.textContent = n ? `${n} 条` : '还没有';
+    return;
+  }
   if (state.view === 'month') {
     dom.title.textContent = `${c.getFullYear()} 年 ${c.getMonth() + 1} 月`;
-    const n = occInRange(iso(new Date(c.getFullYear(), c.getMonth(), 1)), iso(new Date(c.getFullYear(), c.getMonth() + 1, 0)), { includeDone: state.showDone }).length;
+    const n = occInRange(iso(new Date(c.getFullYear(), c.getMonth(), 1)), iso(new Date(c.getFullYear(), c.getMonth() + 1, 0)), { includeDone: true }).length;
     dom.sub.textContent = n ? `共 ${n} 件` : '还空着';
   } else if (state.view === 'week') {
     const e = addDays(weekStart, 6);
@@ -602,7 +651,7 @@ function renderMonth() {
     dom.monthHead.appendChild(el('div', d.getDay() === 0 || d.getDay() === 6 ? 'we' : '', '周' + WEEK_CN[d.getDay()]));
   }
   const fromISO = iso(gridStart), toISO = iso(addDays(gridStart, 41));
-  const all = occInRange(fromISO, toISO, { includeDone: state.showDone });
+  const all = occInRange(fromISO, toISO, { includeDone: true });
   const byDay = new Map();
   for (const o of all) {
     if (!byDay.has(o.date)) byDay.set(o.date, []);
@@ -777,7 +826,7 @@ function renderWeek() {
   const start = startOfWeek(parseISO(state.selected) || state.cursor);
   const days = Array.from({ length: 7 }, (_, i) => addDays(start, i));
   const fromISO = iso(days[0]), toISO = iso(days[6]);
-  const all = occInRange(fromISO, toISO, { includeDone: state.showDone });
+  const all = occInRange(fromISO, toISO, { includeDone: true });
   const byDay = new Map();
   for (const o of all) {
     if (!byDay.has(o.date)) byDay.set(o.date, []);
@@ -843,6 +892,11 @@ function rowFor(o) {
     b.innerHTML = ico('repeat') + ' ' + esc(repeatShort(o.task));
     meta.appendChild(b);
   }
+  if (o.task.deferred) {
+    const b = el('span', 'badge-defer');
+    b.innerHTML = ico('flag') + ' 延后';
+    meta.appendChild(b);
+  }
   if (o.notes) {
     const n = el('span', '');
     n.innerHTML = ico('note');
@@ -866,7 +920,7 @@ function renderAgenda() {
   const from = base > startMonth ? base : startMonth;
   const fromISO = iso(from);
   const toISO = iso(addDays(from, 180));
-  const list = occInRange(fromISO, toISO, { includeDone: state.showDone });
+  const list = occInRange(fromISO, toISO, { includeDone: true });
 
   const overdue = occInRange('1970-01-01', iso(addDays(now, -1)), { includeDone: false })
     .sort((a, b) => (a.date > b.date ? -1 : 1));
@@ -933,25 +987,93 @@ function renderYear() {
 }
 
 /* ---------- 搜索 ---------- */
+const fmtMD = (ds) => { const d = parseISO(ds); return (d.getMonth() + 1) + '/' + d.getDate(); };
+
+/** 搜索的时间范围：本周 / 本月 */
+function searchSpan() {
+  const a = state.searchAnchor && /^\d{4}-\d{2}-\d{2}$/.test(state.searchAnchor) ? parseISO(state.searchAnchor) : new Date();
+  if (state.searchRange === 'month') {
+    const s = new Date(a.getFullYear(), a.getMonth(), 1);
+    const e = new Date(a.getFullYear(), a.getMonth() + 1, 0);
+    return { s: iso(s), e: iso(e), label: `${s.getFullYear()} 年 ${s.getMonth() + 1} 月`, unit: '月' };
+  }
+  const s = startOfWeek(a);
+  const e = addDays(s, 6);
+  return { s: iso(s), e: iso(e), label: `${s.getMonth() + 1} 月 ${s.getDate()} 日 – ${e.getMonth() + 1} 月 ${e.getDate()} 日`, unit: '周' };
+}
+/** 上／下一个：按当前范围是「周」还是「月」来翻 */
+function shiftSearch(delta) {
+  const a = state.searchAnchor && /^\d{4}-\d{2}-\d{2}$/.test(state.searchAnchor) ? parseISO(state.searchAnchor) : new Date();
+  state.searchAnchor = state.searchRange === 'month'
+    ? iso(new Date(a.getFullYear(), a.getMonth() + delta, 1))
+    : iso(addDays(startOfWeek(a), 7 * delta));
+  render();
+}
+
 function renderSearch() {
   const q = state.search.trim();
   const root = dom.viewSearch;
   root.innerHTML = '';
-  if (!q) return;
-  const list = occInRange('1970-01-01', iso(addDays(new Date(), 730)), { includeDone: true, filter: q });
-  if (!list.length) {
-    root.innerHTML = `<div class="empty">${ico('search')}<p>没有找到包含「${esc(q)}」的任务</p></div>`;
+  const span = searchSpan();
+  const inc = !state.searchUpcoming;
+
+  // —— 范围：本周 / 本月 + 前后箭头 + 只看将做 ——
+  const bar = el('div', 'srbar');
+  const seg = el('div', 'srseg');
+  for (const pair of [['week', '本周'], ['month', '本月']]) {
+    const b = el('button', 'srbtn' + (state.searchRange === pair[0] ? ' on' : ''), pair[1]);
+    b.type = 'button';
+    b.dataset.range = pair[0];
+    b.setAttribute('aria-pressed', String(state.searchRange === pair[0]));
+    seg.appendChild(b);
+  }
+  bar.appendChild(seg);
+  const nav = el('div', 'srnave');
+  const back = el('button', 'srnav', '▲');
+  back.type = 'button'; back.dataset.step = '-1';
+  back.title = '上一' + span.unit; back.setAttribute('aria-label', '上一' + span.unit);
+  const fwd = el('button', 'srnav', '▼');
+  fwd.type = 'button'; fwd.dataset.step = '1';
+  fwd.title = '下一' + span.unit; fwd.setAttribute('aria-label', '下一' + span.unit);
+  nav.appendChild(back);
+  nav.appendChild(el('span', 'srlbl', span.label));
+  nav.appendChild(fwd);
+  bar.appendChild(nav);
+  const sw = el('label', 'switch srsw');
+  const cb = document.createElement('input');
+  cb.type = 'checkbox'; cb.id = 'srUpcoming'; cb.checked = state.searchUpcoming;
+  sw.appendChild(cb);
+  sw.appendChild(el('span', '', '只显示将做任务'));
+  bar.appendChild(sw);
+  root.appendChild(bar);
+
+  if (!q) {
+    root.appendChild(el('div', 'empty', '输入关键词，搜这一段时间里的任务'));
     return;
   }
-  const head = el('div', 'ghead');
-  head.style.cssText = 'display:flex;align-items:center;gap:8px;margin-bottom:6px';
-  head.innerHTML = `<b style="font-size:14px">搜索结果</b><span class="wk" style="color:var(--text-3);font-size:11.5px">${list.length} 项</span><i style="flex:1;height:1px;background:var(--line)"></i>`;
-  root.appendChild(head);
+
+  const list = occInRange(span.s, span.e, { includeDone: inc, filter: q });
+  // 远景规划里的条目：和这段时间有交集就一起列出来
   const ql = q.toLowerCase();
+  const visions = store.tasks.filter((t) => isVision(t)
+    && (t.endDate || t.date) >= span.s && t.date <= span.e
+    && (t.title + ' ' + t.notes).toLowerCase().includes(ql));
+
+  const total = list.length + visions.length;
+  const head = el('div', 'ghead');
+  head.style.cssText = 'display:flex;align-items:center;gap:8px;margin:2px 0 4px';
+  head.innerHTML = `<b style="font-size:14px">搜索结果</b><span class="wk" style="color:var(--text-3);font-size:11.5px">${total} 项</span><i style="flex:1;height:1px;background:var(--line)"></i>`;
+  root.appendChild(head);
+  if (!total) {
+    const box = el('div', 'empty');
+    box.innerHTML = ico('search') + `<p>${esc(span.label)}里没有找到「${esc(q)}」<br>用 ▲▼ 换个范围，或者改改关键词</p>`;
+    root.appendChild(box);
+    return;
+  }
   const shown = list.slice(0, 300);
   let totalMin = 0;
   for (const o of shown) {
-    const row = el('div', 'srline');
+    const row = el('div', 'srline' + (o.done ? ' done' : ''));
     row.dataset.occ = o.key;
     const d = parseISO(o.date);
     row.appendChild(el('span', 'dt', `${d.getMonth() + 1}/${d.getDate()} 周${WEEK_CN[d.getDay()]}`));
@@ -972,6 +1094,14 @@ function renderSearch() {
     row.appendChild(pill);
     root.appendChild(row);
   }
+  for (const t of visions) {
+    const row = el('div', 'srline');
+    row.dataset.vision = t.id;
+    row.appendChild(el('span', 'dt', `${fmtMD(t.date)}–${fmtMD(t.endDate || t.date)}`));
+    row.appendChild(el('span', 'tt', t.title));
+    row.appendChild(el('span', 'tag', '远景'));
+    root.appendChild(row);
+  }
   if (totalMin > 0) {
     const foot = el('div', 'srtotal');
     foot.appendChild(el('span', 'dt', '合计'));
@@ -979,6 +1109,98 @@ function renderSearch() {
     foot.appendChild(el('span', 'dur', durText(totalMin)));
     root.appendChild(foot);
   }
+}
+
+/* ---------- 远景规划（时间轴） ----------
+   以一星期为刻度：竖线每周一根，只标周一那天的日期，
+   两个周一之间的日子按比例分布；每条任务画成一条从起始到终止的横条。 */
+const VISION_WEEKS = 8;
+function renderVision() {
+  const root = dom.viewVision;
+  root.innerHTML = '';
+  const spans = store.tasks.filter(isVision).map((t) => ({
+    t,
+    s: t.date,
+    e: t.endDate && t.endDate > t.date ? t.endDate : t.date
+  })).sort((a, b) => (a.s === b.s ? (a.e < b.e ? -1 : 1) : (a.s < b.s ? -1 : 1)));
+
+  const curMon = startOfWeek(state.cursor);
+  let loISO = iso(curMon);
+  let hiISO = iso(addDays(curMon, VISION_WEEKS * 7 - 1));
+  for (const sp of spans) {
+    if (sp.s < loISO) loISO = sp.s;
+    if (sp.e > hiISO) hiISO = sp.e;
+  }
+  const startD = startOfWeek(parseISO(loISO));
+  const endD = addDays(startOfWeek(parseISO(hiISO)), 6);
+  const startISO = iso(startD);
+  const endISO = iso(endD);
+  const totalDays = daysBetween(startISO, endISO) + 1;
+  const weeks = Math.max(1, Math.round(totalDays / 7));
+  const x = (ds) => clamp(daysBetween(startISO, ds) / totalDays * 100, 0, 100);
+  const today = todayISO();
+
+  if (!spans.length) {
+    const box = el('div', 'empty');
+    box.innerHTML = ico('flag') + '<p>还没有远景规划<br>点右下角的「＋」新建一条：写任务名，选起始和终止日期</p>';
+    root.appendChild(box);
+    return;
+  }
+
+  const scroller = el('div', 'vis-scroll');
+  const vis = el('div', 'vis');
+  vis.style.minWidth = (weeks * 84 + 150) + 'px';
+
+  const head = el('div', 'vis-head');
+  const nh = el('div', 'vis-nh');
+  nh.appendChild(el('b', '', '任务'));
+  nh.appendChild(el('span', '', `${fmtMD(startISO)} – ${fmtMD(endISO)} · 每周一格`));
+  head.appendChild(nh);
+  const axis = el('div', 'vis-axis');
+  for (let i = 0; i < weeks; i++) {
+    const d = addDays(startD, 7 * i);
+    const tick = el('span', 'vtick' + (i === 0 ? ' first' : ''), `${d.getMonth() + 1}/${d.getDate()}`);
+    tick.style.left = ((i * 7) / totalDays * 100) + '%';
+    axis.appendChild(tick);
+  }
+  if (today >= startISO && today <= endISO) {
+    const lab = el('span', 'vnowlab', '今天');
+    lab.style.left = x(today) + '%';
+    axis.appendChild(lab);
+  }
+  head.appendChild(axis);
+  vis.appendChild(head);
+
+  for (const sp of spans) {
+    const row = el('div', 'vis-row');
+    row.dataset.vision = sp.t.id;
+    const name = el('div', 'vis-name');
+    const b = el('b', '', sp.t.title);
+    b.title = sp.t.title;
+    name.appendChild(b);
+    name.appendChild(el('span', '', `${fmtMD(sp.s)} – ${fmtMD(sp.e)} · ${daysBetween(sp.s, sp.e) + 1} 天`));
+    const track = el('div', 'vis-track');
+    track.style.setProperty('--weeks', String(weeks));
+    const bar = el('span', 'vis-bar' + (sp.e < today ? ' past' : (sp.s <= today ? ' live' : '')));
+    bar.style.cssText = taskStyle(sp.t);
+    bar.style.left = x(sp.s) + '%';
+    const w = ((daysBetween(sp.s, sp.e) + 1) / totalDays) * 100;
+    bar.style.width = Math.max(0.8, w) + '%';
+    // 够宽就把任务名写在条上，窄的只留一条色带（名字在左边一栏）
+    if (w >= 11) bar.textContent = sp.t.title;
+    bar.title = `${sp.t.title}\n${fmtMD(sp.s)} – ${fmtMD(sp.e)}`;
+    track.appendChild(bar);
+    if (today >= startISO && today <= endISO) {
+      const now = el('i', 'vnow');
+      now.style.left = x(today) + '%';
+      track.appendChild(now);
+    }
+    row.appendChild(name);
+    row.appendChild(track);
+    vis.appendChild(row);
+  }
+  scroller.appendChild(vis);
+  root.appendChild(scroller);
 }
 
 /* ---------- 当日面板 ---------- */
@@ -994,6 +1216,7 @@ function renderPanel() {
   relEl.textContent = rel;
 
   const body = dom.panelBody;
+  const psc = body.scrollTop;
   body.innerHTML = '';
   // 这一栏计划表和回顾表共用同一份数据：在哪边改，另一边看到的都一样
   body.appendChild(panelDayFree(ds));
@@ -1036,6 +1259,7 @@ function renderPanel() {
     tip.onclick = () => { state.view = 'agenda'; closePanel(); render(); };
     body.appendChild(tip);
   }
+  if (psc) body.scrollTop = psc;
 }
 
 /** 这一天「可自由利用的时间」：上午 / 下午 / 晚上，每段用「从几点到几点」选，
@@ -1235,16 +1459,19 @@ function startFill(fromDs, handle) {
 
 /* 刷 = 那几天变成和这一天一样：
    原样照抄（任务 + 可自由利用的时间），目标那几天原来的内容先清掉。
-   这一天是空的，就等于把那几天清空。 */
+   这一天是空的，就等于把那几天清空。
+   重复任务落在这天的那一次也算「这天的内容」，刷过去会变成一条一次性任务
+   （目标那天本来就有的同一条重复，不重复添加）。 */
 function brushFill(fromDs, targets) {
-  const src = store.tasks.filter((t) => t.date === fromDs && !isDayNote(t) && !isRepeating(t) && inMode(t));
+  const src = occInRange(fromDs, fromDs, { includeDone: true })
+    .map((o) => ({ task: o.task, rep: isRepeating(o.task) }));
   const note = dayNoteOf(fromDs);
   const hasNote = !!(note.am || note.pm || note.ev);
 
   const removed = [];    // 被清掉的任务，撤销时放回去
   const noteBefore = []; // 被清掉的自由时间
   const clearDay = (ds) => {
-    for (const t of store.tasks.filter((x) => x.date === ds && !isDayNote(x) && !isRepeating(x) && inMode(x))) {
+    for (const t of store.tasks.filter((x) => x.date === ds && !isDayNote(x) && !isRepeating(x) && !isVision(x) && inMode(x))) {
       removed.push(Object.assign({}, t));
       store.remove(t.id);
       pushDelete(t.id);
@@ -1262,9 +1489,12 @@ function brushFill(fromDs, targets) {
   const made = [];
   if (src.length || hasNote) {
     for (const ds of targets) {
-      for (const t of src) {
-        const copy = sanitize(Object.assign({}, t, {
-          id: uid(), date: ds, done: false, doneAt: '', completedDates: [],
+      for (const s of src) {
+        // 目标那天本来就有这条重复的那一次，就别再加一条一样的
+        if (s.rep && occursOn(s.task, ds)) continue;
+        const copy = sanitize(Object.assign({}, s.task, {
+          id: uid(), date: ds, done: false, doneAt: '', completedDates: [], reopened: [],
+          repeat: { freq: 'none', interval: 1, until: '' }, exdates: [],
           createdAt: new Date().toISOString(), updatedAt: new Date().toISOString()
         }));
         store.upsert(copy);
@@ -1340,8 +1570,20 @@ function panelRow(o) {
     b.innerHTML = ico('repeat') + ' ' + esc(repeatShort(o.task));
     meta.appendChild(b);
   }
+  if (o.task.deferred) {
+    const b = el('span', 'badge-defer');
+    b.innerHTML = ico('flag') + ' 延后';
+    meta.appendChild(b);
+  }
   body.appendChild(meta);
   const act = el('div', 'act');
+  const df = el('button', 'i-btn' + (o.task.deferred ? ' on' : ''));
+  df.type = 'button';
+  df.dataset.defer = o.key;
+  df.title = o.task.deferred ? '取消延后标记' : '标记为延后（只做记号，日期不动）';
+  df.setAttribute('aria-label', df.title);
+  df.innerHTML = ico('flag');
+  if (!isReview(o.task) && !isVision(o.task)) act.appendChild(df);
   const del = el('button', 'i-btn');
   del.type = 'button';
   del.dataset.del = o.key;
@@ -1359,14 +1601,16 @@ function panelRow(o) {
    6. 交互
    --------------------------------------------------------------- */
 function setView(v) { state.view = v; render(); }
+const MODES = ['plan', 'review', 'defer', 'vision'];
 function setMode(m) {
-  if (m !== 'review') m = 'plan';
+  if (MODES.indexOf(m) < 0) m = 'plan';
   if (state.mode === m) return;
   state.mode = m;
   store.settings.mode = m;
   store.saveSettings();
   const d = $('#taskDlg');
   if (d && d.open) d.close();
+  if (m === 'vision') closePanel();
   render();
 }
 function selectDay(ds) {
@@ -1383,8 +1627,10 @@ function goToday() {
   render();
 }
 function shift(delta) {
+  if (state.search.trim()) { shiftSearch(delta); return; }
   const c = state.cursor;
-  if (state.view === 'month') state.cursor = new Date(c.getFullYear(), c.getMonth() + delta, 1);
+  if (state.mode === 'vision') state.cursor = addDays(c, 28 * delta);
+  else if (state.view === 'month') state.cursor = new Date(c.getFullYear(), c.getMonth() + delta, 1);
   else if (state.view === 'week') state.cursor = addDays(c, 7 * delta);
   else if (state.view === 'year') state.cursor = new Date(c.getFullYear() + delta, c.getMonth(), 1);
   else state.cursor = addDays(c, 30 * delta);
@@ -1412,7 +1658,7 @@ function closePanel() {
 function layoutStage() {
   const mobile = window.matchMedia('(max-width: 700px)').matches;
   const grid = dom.monthGrid;
-  if (!mobile) {
+  if (!mobile || state.mode === 'vision') {
     grid.classList.remove('fill');
     document.documentElement.style.removeProperty('--stage-h');
     document.documentElement.style.removeProperty('--stage-h-panel');
@@ -1436,6 +1682,11 @@ function toggleOcc(key) {
   const task = store.get(taskId);
   if (!task) return;
   const before = isOccDone(task, dateISO);
+  const autoWas = autoDoneOn(task, dateISO);
+  // 过期的那些是「自动打勾」的：手动取消勾选就记下来，别又自动勾回去
+  const reo = new Set(task.reopened || []);
+  if (before) { if (autoWas) reo.add(dateISO); } else reo.delete(dateISO);
+  task.reopened = Array.from(reo).sort().slice(-500);
   if (isRepeating(task)) {
     const set = new Set(task.completedDates || []);
     if (before) set.delete(dateISO); else set.add(dateISO);
@@ -1450,6 +1701,24 @@ function toggleOcc(key) {
   if (!before) {
     toast('完成：' + task.title, '撤销', () => toggleOcc(key), 4000);
   }
+}
+
+/** 延后记号：只做标记，日期不动；延后页按天列出来 */
+function toggleDefer(key) {
+  const [taskId] = key.split('@');
+  const task = store.get(taskId);
+  if (!task || isReview(task) || isVision(task)) return;
+  const before = !!task.deferred;
+  task.deferred = !before;
+  store.upsert(task);
+  pushTask(task);
+  render();
+  toast(task.deferred ? '已标为延后：' + task.title : '已取消延后：' + task.title, '撤销', () => {
+    task.deferred = before;
+    store.upsert(task);
+    pushTask(task);
+    render();
+  }, 5000);
 }
 
 function deleteOcc(key) {
@@ -1497,8 +1766,14 @@ function openEditor(prefill) {
   editingId = task ? task.id : null;
   returnFocus = document.activeElement;
   // 回顾表里的条目是另一套：只有日期 + 三类（实际执行 / 反思 / 结构性调整）
-  const review = task ? isReview(task) : (state.mode === 'review');
+  const vision = task ? isVision(task) : (state.mode === 'vision');
+  const review = !vision && (task ? isReview(task) : (state.mode === 'review'));
   $('#taskDlg').classList.toggle('review', review);
+  $('#taskDlg').classList.toggle('vision', vision);
+  $('#endDateWrap').hidden = !vision;
+  $('#fDateLabel').textContent = vision ? '从哪天开始' : '哪一天';
+  $('#fEndDate').value = task ? (task.endDate || task.date) : (p.date || state.selected);
+  $('#fDefer').checked = task ? !!task.deferred : (state.mode === 'defer');
   // 从某一天点开一条重复任务：让它能只改这一天
   editOccDate = task && isRepeating(task) && p.date ? p.date : null;
   const scopeWrap = $('#repScopeWrap');
@@ -1506,8 +1781,15 @@ function openEditor(prefill) {
     scopeWrap.hidden = !editOccDate || review;
     const one = $('#scopeOne');
     if (one) one.checked = true;
+    const sh = $('#scopeHint');
+    if (sh) {
+      const d = editOccDate ? parseISO(editOccDate) : null;
+      sh.textContent = d
+        ? `「只改这一天」= 只动 ${d.getMonth() + 1} 月 ${d.getDate()} 日这一天，其它重复的日子不动。`
+        : '「只改这一天」会把这天单独拿出来改，其它重复的日子不动。';
+    }
   }
-  $('#taskDlgTitle').textContent = (task ? '编辑' : '新建') + (review ? '回顾' : '');
+  $('#taskDlgTitle').textContent = (task ? '编辑' : '新建') + (vision ? '远景' : (review ? '回顾' : ''));
   $('#slotLabel').textContent = review ? '类别' : '时间段';
   document.querySelector('label[for="slotAm"]').textContent = review ? '实际执行情况' : '早上';
   document.querySelector('label[for="slotPm"]').textContent = review ? '反思' : '下午';
@@ -1517,7 +1799,8 @@ function openEditor(prefill) {
   $('#taskDelete').hidden = !task;
   $('#fId').value = task ? task.id : '';
   $('#fTitle').value = task ? task.title : (p.title || '');
-  $('#fDate').value = task ? task.date : (p.date || state.selected);
+  // 编辑重复里的某一天时，这里显示的是「这一天」，不是整条重复的起点
+  $('#fDate').value = task ? (editOccDate || task.date) : (p.date || state.selected);
   setPlanTime(task ? task.time || '' : (p.time || ''), task ? task.end || '' : (p.end || ''));
   setSlot(task ? slotOf(task) : (p.slot || (p.time ? slotOf({ time: p.time }) : (review ? 'am' : 'day'))));
   const pri = task ? task.priority : 1;
@@ -1633,19 +1916,27 @@ function collectForm() {
   const old = store.get(id);
   const catInput = $('#fCat input:checked');
   const freq = $('#fRepFreq').value;
-  const review = $('#taskDlg').classList.contains('review');
+  const vision = $('#taskDlg').classList.contains('vision');
+  const review = !vision && $('#taskDlg').classList.contains('review');
+  const date = $('#fDate').value || todayISO();
+  // 远景：起始 + 终止，最少一天
+  let endDate = vision ? ($('#fEndDate').value || date) : (old ? old.endDate : '');
+  if (vision && endDate < date) endDate = date;
   const task = sanitize({
     id,
-    kind: review ? 'review' : 'plan',
+    kind: vision ? 'vision' : (review ? 'review' : 'plan'),
     title: $('#fTitle').value.trim() || '未命名',
     notes: $('#fNote').value,
-    date: $('#fDate').value || todayISO(),
-    time: review ? '' : planValue().start,
-    slot: currentSlot(),
-    end: review ? '' : planValue().end,
+    date,
+    endDate,
+    time: review || vision ? '' : planValue().start,
+    slot: vision ? 'day' : currentSlot(),
+    end: review || vision ? '' : planValue().end,
+    deferred: vision || review ? false : $('#fDefer').checked,
+    reopened: old ? old.reopened : [],
     category: catInput ? catInput.value : (old ? old.category : (store.settings.lastCat || 'self')),
-    priority: review ? 1 : (Number(($('#fPri input:checked') || {}).value) || 0),
-    repeat: review ? { freq: 'none', interval: 1, until: '' } : { freq, interval: Number($('#fRepInt').value) || 1, until: freq === 'none' ? '' : ($('#fRepUntil').value || '') },
+    priority: review || vision ? 1 : (Number(($('#fPri input:checked') || {}).value) || 0),
+    repeat: review || vision ? { freq: 'none', interval: 1, until: '' } : { freq, interval: Number($('#fRepInt').value) || 1, until: freq === 'none' ? '' : ($('#fRepUntil').value || '') },
     done: old ? old.done : false,
     doneAt: old ? old.doneAt : '',
     completedDates: old ? old.completedDates : [],
@@ -1653,10 +1944,10 @@ function collectForm() {
     createdAt: old ? old.createdAt : new Date().toISOString(),
     updatedAt: new Date().toISOString()
   });
-  if (!review) {
+  if (!review && !vision) {
     store.settings.lastCat = task.category;
     store.saveSettings();
-  } else {
+  } else if (review) {
     store.settings.lastReviewSlot = task.slot;
     store.saveSettings();
   }
@@ -1672,22 +1963,23 @@ function saveEditor() {
 
   // 重复任务里只改这一天：把这天从重复里摘出去，单独存一条
   if (base && isRepeating(base) && editOccDate && scope === 'one') {
+    const day = editOccDate;
     const before = JSON.parse(JSON.stringify(base));
-    base.exdates = Array.from(new Set((base.exdates || []).concat([editOccDate]))).sort();
+    base.exdates = Array.from(new Set((base.exdates || []).concat([day]))).sort();
     base.updatedAt = new Date().toISOString();
     store.upsert(base);
     pushTask(base);
     const one = sanitize(Object.assign({}, task, {
       id: uid(),
-      date: task.date || editOccDate,
+      date: day,
       repeat: { freq: 'none', interval: 1, until: '' },
       exdates: [], done: false, doneAt: '', completedDates: [],
       createdAt: new Date().toISOString(), updatedAt: new Date().toISOString()
     }));
     store.upsert(one);
     pushTask(one);
-    state.selected = one.date;
-    state.cursor = parseISO(one.date);
+    state.selected = day;
+    state.cursor = parseISO(day);
     if (dlg.open) dlg.close();
     render();
     toast('只改了这一天', '撤销', () => {
@@ -1695,16 +1987,21 @@ function saveEditor() {
       pushDelete(one.id);
       store.upsert(before);
       pushTask(before);
+      state.selected = day;
       render();
     }, 6000);
     return;
   }
 
+  // 整条重复都改：没主动改日期时，重复的起点还是原来那天
+  if (base && isRepeating(base) && editOccDate && task.date === editOccDate) task.date = base.date;
   const isNew = !store.get(task.id);
   store.upsert(task);
   pushTask(task);
-  state.selected = task.date;
-  state.cursor = parseISO(task.date);
+  // 停在刚才看的那一天，别因为整条重复的起点在别处就跳走
+  const keep = editOccDate && task.date === (base ? base.date : task.date) ? editOccDate : task.date;
+  state.selected = keep;
+  state.cursor = parseISO(keep);
   if (dlg.open) dlg.close();
   render();
   if (isNew) toast('已添加：' + task.title);
@@ -2370,10 +2667,12 @@ function bindEvents() {
     if (box) selectDay(box.dataset.date);
   });
 
-  // 日程 / 搜索（复选框、删除、打开）
+  // 日程 / 搜索（复选框、删除、延后、打开）
   const delegated = (root) => root.addEventListener('click', (e) => {
     const tg = e.target.closest('[data-toggle]');
     if (tg) { e.stopPropagation(); toggleOcc(tg.dataset.toggle); return; }
+    const df = e.target.closest('[data-defer]');
+    if (df) { e.stopPropagation(); toggleDefer(df.dataset.defer); return; }
     const del = e.target.closest('[data-del]');
     if (del) { e.stopPropagation(); deleteOcc(del.dataset.del); return; }
     const occ = e.target.closest('[data-occ]');
@@ -2382,6 +2681,25 @@ function bindEvents() {
   delegated(dom.viewAgenda);
   delegated(dom.viewSearch);
   delegated(dom.panelBody);
+
+  // 远景时间轴：点一条打开它
+  dom.viewVision.addEventListener('click', (e) => {
+    const row = e.target.closest('[data-vision]');
+    if (row) openEditor({ id: row.dataset.vision });
+  });
+
+  // 搜索：范围（本周/本月）、▲▼ 前后翻、只看将做
+  dom.viewSearch.addEventListener('click', (e) => {
+    const rg = e.target.closest('[data-range]');
+    if (rg) { state.searchRange = rg.dataset.range; render(); return; }
+    const st = e.target.closest('[data-step]');
+    if (st) { shiftSearch(Number(st.dataset.step)); return; }
+    const vs = e.target.closest('[data-vision]');
+    if (vs) openEditor({ id: vs.dataset.vision });
+  });
+  dom.viewSearch.addEventListener('change', (e) => {
+    if (e.target.id === 'srUpcoming') { state.searchUpcoming = e.target.checked; render(); }
+  });
 
   // 全年
   dom.viewYear.addEventListener('click', (e) => {
@@ -2421,6 +2739,7 @@ function bindEvents() {
     const task = sanitize({
       id: uid(), title: text, date: state.selected, time,
       kind: state.mode === 'review' ? 'review' : 'plan',
+      deferred: state.mode === 'defer',
       slot: state.mode === 'review' ? (store.settings.lastReviewSlot || 'am') : '',      category: store.settings.lastCat || 'self', priority: 1
     });
     task.createdAt = task.updatedAt = new Date().toISOString();
@@ -2436,6 +2755,15 @@ function bindEvents() {
   for (const id of ['planH1', 'planM1', 'planH2', 'planM2']) $('#' + id).addEventListener('change', planChanged);
   $('#fDate').addEventListener('input', syncSlotHint);
   $('#fDate').addEventListener('change', syncSlotHint);
+  // 远景：结束不能早于开始（最少一天）
+  $('#fEndDate').addEventListener('change', () => {
+    const s = $('#fDate').value, e = $('#fEndDate').value;
+    if (e && s && e < s) $('#fEndDate').value = s;
+  });
+  $('#fDate').addEventListener('change', () => {
+    const s = $('#fDate').value, e = $('#fEndDate').value;
+    if (e && s && e < s) $('#fEndDate').value = s;
+  });
   $('#panelClose').onclick = closePanel;
   $('#panelGrab').onclick = closePanel;
   $('#scrim').onclick = closePanel;
@@ -2636,6 +2964,8 @@ function bindEvents() {
     else if (k === 'y') setView('year');
     else if (k === 'p') setMode('plan');
     else if (k === 'r') setMode('review');
+    else if (k === 'd') setMode('defer');
+    else if (k === 'v') setMode('vision');
     else if (k === '/') { e.preventDefault(); $('#search').focus(); }
   });
 
@@ -2731,7 +3061,7 @@ async function init() {
   store.load();
   state.showDone = !!store.settings.showDone;
   if (['month', 'week', 'agenda', 'year'].includes(store.settings.view)) state.view = store.settings.view;
-  if (store.settings.mode === 'review') state.mode = 'review';
+  if (MODES.indexOf(store.settings.mode) >= 0) state.mode = store.settings.mode;
   const askNew = readUrl();
   applyTheme();
   cacheDom();
