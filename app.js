@@ -1140,9 +1140,18 @@ function renderVision() {
   const x = (ds) => clamp(daysBetween(startISO, ds) / totalDays * 100, 0, 100);
   const today = todayISO();
 
+  // 新建入口：远景页没有右边的清单，这里给一个明显的按钮
+  const top = el('div', 'vis-top');
+  top.appendChild(el('span', 'vis-tip', '一周一格，只标周一；起止之间按天比例'));
+  const addBtn = el('button', 'btn sm primary', '＋ 新建远景');
+  addBtn.type = 'button';
+  addBtn.onclick = () => openEditor({ date: todayISO() });
+  top.appendChild(addBtn);
+  root.appendChild(top);
+
   if (!spans.length) {
     const box = el('div', 'empty');
-    box.innerHTML = ico('flag') + '<p>还没有远景规划<br>点右下角的「＋」新建一条：写任务名，选起始和终止日期</p>';
+    box.innerHTML = ico('flag') + '<p>还没有远景规划<br>点上面的「＋ 新建远景」：写任务名，选起始和终止日期</p>';
     root.appendChild(box);
     return;
   }
