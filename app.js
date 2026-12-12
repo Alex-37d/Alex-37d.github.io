@@ -450,16 +450,17 @@ function renderMonth() {
     head.appendChild(allday);
     cell.appendChild(head);
 
-    // 早 / 午 / 晚 三段面积正好相等：斜率 2/3
-    // 线1 (0,66.7)→(100,0)，线2 (0,100)→(100,33.3)
+    // 早 / 午 / 晚 三条等宽斜带，每块面积都正好 1/3
+    // 两条斜线斜率相同（整幅高度下落 25），因此三块厚度一致
+    // 线1 (0,45.83)→(100,20.83)，线2 (0,79.17)→(100,54.17)
     const bands = el('div', 'bands');
     bands.innerHTML = '<svg class="slv" viewBox="0 0 100 100" preserveAspectRatio="none" aria-hidden="true">'
-      + '<line x1="0" y1="66.7" x2="100" y2="0"></line>'
-      + '<line x1="0" y1="100" x2="100" y2="33.3"></line>'
+      + '<line x1="0" y1="45.83" x2="100" y2="20.83"></line>'
+      + '<line x1="0" y1="79.17" x2="100" y2="54.17"></line>'
       + '</svg>';
-    // 圆点按各区域的中心放，同一组里顺着斜线的斜率错开
+    // 圆点落在各带的中线上，同一组里顺着斜线错开
     const STEP_X = 11;
-    const STEP_Y = 7.3;
+    const STEP_Y = 2.75;
     const layDots = (arr, cx, cy) => {
       const list = arr.slice(0, 3);
       list.forEach((o, i) => {
@@ -471,9 +472,9 @@ function renderMonth() {
         bands.appendChild(dot);
       });
     };
-    layDots(slots.am, 34, 22);
-    layDots(slots.pm, 50, 50);
-    layDots(slots.ev, 66, 78);
+    layDots(slots.am, 48, 16.5);
+    layDots(slots.pm, 50.5, 50);
+    layDots(slots.ev, 53, 83.5);
     cell.appendChild(bands);
     if (list.length) {
       cell.title = list.map((o) => (o.task.time ? o.task.time + '　' : '') + o.title).join('\n');

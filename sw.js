@@ -1,6 +1,6 @@
-﻿/* 鏃ョ▼鏃ュ巻 路 Service Worker
+/* 鏃ョ▼鏃ュ巻 路 Service Worker
    鐩爣锛氳鍒?iPhone 涓诲睆 / 鐢佃剳妗岄潰鍚庤兘蹇€熸墦寮€锛屾柇缃戜篃鑳界湅宸叉湁鍐呭銆?*/
-const VERSION = 'v8';
+const VERSION = 'v9';
 const CACHE = 'sched-' + VERSION;
 const SHELL = [
   '/',
