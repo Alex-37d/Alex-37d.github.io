@@ -343,6 +343,13 @@ function setPlanTime(start, end) {
   const a = String(start || '').split(':');
   const b = String(end || '').split(':');
   const h1 = a[0] || '', m1 = a[1] || '', h2 = b[0] || '', m2 = b[1] || '';
+  // 老时间里可能有 :30 这种，先按需补进下拉，再清掉上一条留下的临时项
+  const mins = [$('#planM1'), $('#planM2')];
+  for (const sel of mins) {
+    for (const o of Array.from(sel.options)) {
+      if (o.value && PLAN_MINS.indexOf(o.value) < 0 && o.value !== m1 && o.value !== m2) o.remove();
+    }
+  }
   ensureOpt($('#planH1'), h1); ensureOpt($('#planH2'), h2);
   ensureOpt($('#planM1'), m1); ensureOpt($('#planM2'), m2);
   $('#planH1').value = h1; $('#planM1').value = m1;
@@ -1494,7 +1501,7 @@ function openEditor(prefill) {
   setSlot(task ? slotOf(task) : (p.slot || (p.time ? slotOf({ time: p.time }) : (review ? 'am' : 'day'))));
   const pri = task ? task.priority : 1;
   $$('#fPri input').forEach((r) => { r.checked = Number(r.value) === pri; });
-  const rep = task ? task.repeat : { freq: 'none', interval: 1, until: '' };
+  const rep = (task && task.repeat) || { freq: 'none', interval: 1, until: '' };
   $('#fRepFreq').value = rep.freq || 'none';
   $('#fRepInt').value = rep.interval || 1;
   $('#fRepUntil').value = rep.until || '';
