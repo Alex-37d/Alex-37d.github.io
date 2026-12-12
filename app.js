@@ -849,9 +849,11 @@ function renderPanel() {
   const done = list.filter((o) => o.done);
 
   if (!list.length) {
-    body.innerHTML = state.mode === 'review'
-      ? `<div class="empty">${ico('cal')}<p>这天还没有回顾<br>在下面输入框写一条</p></div>`
-      : `<div class="empty">${ico('cal')}<p>这天还没有安排<br>在下面输入框加一件事</p></div>`;
+    const empty = el('div', 'empty');
+    empty.innerHTML = state.mode === 'review'
+      ? ico('cal') + '<p>这天还没有回顾<br>在下面输入框写一条</p>'
+      : ico('cal') + '<p>这天还没有安排<br>在下面输入框加一件事</p>';
+    body.appendChild(empty);
   } else {
     open.forEach((o) => body.appendChild(panelRow(o)));
     if (done.length) {
