@@ -450,7 +450,7 @@ function renderMonth() {
     head.appendChild(allday);
     cell.appendChild(head);
 
-    // 早 / 午 / 晚 三段：两条斜线，一条从左下角连到右边中间，一条从左边中间连到右上角
+    // 早 / 午 / 晚 三段：线1 左边中间→右上角，线2 左下角→右边中点
     const bands = el('div', 'bands');
     bands.innerHTML = '<svg class="slv" viewBox="0 0 100 100" preserveAspectRatio="none" aria-hidden="true">'
       + '<line x1="0" y1="55" x2="100" y2="0"></line>'
