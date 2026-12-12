@@ -989,6 +989,19 @@ function renderYear() {
 /* ---------- 搜索 ---------- */
 const fmtMD = (ds) => { const d = parseISO(ds); return (d.getMonth() + 1) + '/' + d.getDate(); };
 
+/** 某天「可自由利用的时间」：上午 / 下午 / 晚上，写成 ['07:40-11:40','13:20-14:20'] */
+function freeRangesOf(ds) {
+  const note = dayNoteOf(ds);
+  const out = [];
+  for (const p of FREE_KEYS) {
+    const v = String(note[p[0]] || '').trim();
+    if (!v) continue;
+    const r = rangeOf(v);
+    out.push(r ? r.s + '-' + r.e : v);
+  }
+  return out;
+}
+
 /** 搜索的时间范围：本周 / 本月 */
 function searchSpan() {
   const a = state.searchAnchor && /^\d{4}-\d{2}-\d{2}$/.test(state.searchAnchor) ? parseISO(state.searchAnchor) : new Date();
@@ -1072,6 +1085,7 @@ function renderSearch() {
   }
   const shown = list.slice(0, 300);
   let totalMin = 0;
+  const freeCache = new Map();
   for (const o of shown) {
     const row = el('div', 'srline' + (o.done ? ' done' : ''));
     row.dataset.occ = o.key;
@@ -1083,6 +1097,14 @@ function renderSearch() {
       ? esc(title.slice(0, idx)) + '<mark>' + esc(title.slice(idx, idx + q.length)) + '</mark>' + esc(title.slice(idx + q.length))
       : esc(title);
     row.appendChild(tt);
+    // 时间：任务自己填了就显示钟点；没填就给这天可自由利用的时间段
+    if (o.task.time) {
+      row.appendChild(el('span', 'tpill', o.task.time + (o.task.end ? '–' + o.task.end : '')));
+    } else {
+      let fr = freeCache.get(o.date);
+      if (fr === undefined) { fr = freeRangesOf(o.date); freeCache.set(o.date, fr); }
+      if (fr.length) row.appendChild(el('span', 'free', '空闲 ' + fr.join(' · ')));
+    }
     // 计划使用时间只显示结算出来的时长
     const mins = planMinutes(o.task);
     if (mins) {
