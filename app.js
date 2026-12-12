@@ -1276,7 +1276,7 @@ function renderVision() {
 
   // 新建入口：远景页没有右边的清单，这里给一个明显的按钮
   const top = el('div', 'vis-top');
-  top.appendChild(el('span', 'vis-tip', '一周一格，只标周一；起止之间按天比例'));
+  top.appendChild(el('span', 'vis-tip', '一周一格，只标周一；条的两头是起止日期'));
   const addBtn = el('button', 'btn sm primary', '＋ 新建远景');
   addBtn.type = 'button';
   addBtn.onclick = () => openEditor({ date: todayISO() });
@@ -1329,9 +1329,20 @@ function renderVision() {
     bar.style.left = x(sp.s) + '%';
     const w = ((daysBetween(sp.s, sp.e) + 1) / totalDays) * 100;
     bar.style.width = Math.max(0.8, w) + '%';
-    // 够宽就把任务名写在条上，窄的只留一条色带（名字在左边一栏）
-    if (w >= 11) bar.textContent = sp.t.title;
-    bar.title = `${sp.t.title}\n${fmtMD(sp.s)} – ${fmtMD(sp.e)}`;
+    // 起点和终点直接写在条的两头：窄屏、左右滚动时也不会不知道它从哪天到哪天
+    if (w >= 11) {
+      bar.appendChild(el('i', 'vb-d s', fmtMD(sp.s)));
+      bar.appendChild(el('span', 'vb-t', sp.t.title));
+      bar.appendChild(el('i', 'vb-d e', fmtMD(sp.e)));
+    } else if (w >= 4) {
+      bar.appendChild(el('span', 'vb-r', `${fmtMD(sp.s)}–${fmtMD(sp.e)}`));
+    } else {
+      // 太短了写不进条里，就把日期贴在条的右边，条本身还在
+      const mini = el('i', 'vis-mini', `${fmtMD(sp.s)}–${fmtMD(sp.e)}`);
+      mini.style.left = (x(sp.s) + Math.max(0.8, w)) + '%';
+      track.appendChild(mini);
+    }
+    bar.title = `${sp.t.title}\n${fmtMD(sp.s)} – ${fmtMD(sp.e)} · ${daysBetween(sp.s, sp.e) + 1} 天`;
     track.appendChild(bar);
     if (today >= startISO && today <= endISO) {
       const now = el('i', 'vnow');
