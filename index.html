@@ -210,10 +210,8 @@ svg.i{ display:inline-block; width:1.15em; height:1.15em; vertical-align:-.18em;
    月视图
    ============================================================ */
 .month{ padding:10px; }
-/* 电脑上把月历收窄：格子变竖长，斜线才够陡 */
-@media (min-width: 701px){
-  #view-month{ max-width:720px; margin-left:auto; margin-right:auto; width:100%; }
-}
+/* 月历收窄：格子变竖长，斜线才够陡（手机上宽度本来就小于这个值，不受影响） */
+#view-month{ max-width:720px; margin-left:auto; margin-right:auto; width:100%; }
 .month-head{ display:grid; grid-template-columns:repeat(7,minmax(0,1fr)); gap:6px; padding:2px 2px 8px; }
 .month-head div{ text-align:center; font-size:11.5px; font-weight:700; color:var(--text-3); letter-spacing:.4px; }
 .month-head div.we{ color:#e0788f; }
