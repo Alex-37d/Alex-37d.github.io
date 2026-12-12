@@ -477,8 +477,10 @@ function renderMonth() {
         bands.appendChild(dot);
       });
     };
-    // 早上那组往下、往右挪一点：格子左上角是日期数字，点不能压在数字上
-    layDots(slots.am, 46, 30, 9, 4.5);
+    // 早上那组要避开左上角的日期数字：
+    // 电脑上往右下挪一点；手机上格子窄，改到数字下面横着排
+    if (window.innerWidth <= 700) layDots(slots.am, 26, 34, 11, 0);
+    else layDots(slots.am, 46, 30, 9, 4.5);
     layDots(slots.pm, 50, 50);
     layDots(slots.ev, 66, 80);
     cell.appendChild(bands);
