@@ -442,6 +442,8 @@ function setPlanTime(start, end) {
   syncPlanSum();
 }
 function planChanged() {
+  planTouch = true;          // 自己动过这几个下拉，就不再自动填
+  planAutoFill = false;
   // 只选了小时，分钟默认 00
   for (const pair of [['planH1', 'planM1'], ['planH2', 'planM2']]) {
     const h = $('#' + pair[0]), m = $('#' + pair[1]);
@@ -1064,6 +1066,12 @@ function freeRangesOf(ds) {
     out.push(r ? r.s + '-' + r.e : v);
   }
   return out;
+}
+
+/** 某天某一格「可自由利用的时间」换算成计划起止（早上 → 07:40 / 11:40）；没填或是老数据返回 null */
+function freeRangeFor(ds, slot) {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(String(ds || '')) || slot === 'day') return null;
+  return rangeOf(String(dayNoteOf(ds)[slot] || '').trim());
 }
 
 /** 搜索的时间范围：本周 / 本月 */
@@ -1854,6 +1862,9 @@ function deleteOcc(key) {
 let editingId = null;
 let editOccDate = null;
 let returnFocus = null;
+/* 计划使用时间：planTouch = 这次手动动过（就别再自动填了）；planAutoFill = 现在填的是自动算出来的 */
+let planTouch = false;
+let planAutoFill = false;
 
 function openEditor(prefill) {
   const p = prefill || {};
@@ -1896,6 +1907,8 @@ function openEditor(prefill) {
   $('#fTitle').value = task ? task.title : (p.title || '');
   // 编辑重复里的某一天时，这里显示的是「这一天」，不是整条重复的起点
   $('#fDate').value = task ? (editOccDate || task.date) : (p.date || state.selected);
+  planTouch = false;
+  planAutoFill = false;
   setPlanTime(task ? task.time || '' : (p.time || ''), task ? task.end || '' : (p.end || ''));
   setSlot(task ? slotOf(task) : (p.slot || (p.time ? slotOf({ time: p.time }) : (review ? 'am' : 'day'))));
   const pri = task ? task.priority : 1;
@@ -1939,7 +1952,7 @@ function syncSlotHint() {
   syncFreeHint();
 }
 
-/** 时间段下面那一行：这一天这一格可自由利用的时间，已经填过多少 */
+/** 时间段下面那一行：这一天这一格可自由利用的时间；计划时间空着就自动按它填上 */
 function syncFreeHint() {
   const box = $('#freeHint');
   if (!box) return;
@@ -1951,19 +1964,37 @@ function syncFreeHint() {
   const note = dayNoteOf(ds);
   const val = (k) => String(note[k] || '').trim();
   const s = currentSlot();
+  let txt = '';
   if (s === 'day') {
     const parts = FREE_KEYS.filter((p) => val(p[0])).map((p) => p[1] + ' ' + freeLabel(val(p[0])));
-    if (!parts.length) { box.hidden = true; return; }
-    box.textContent = '这天可自由利用：' + parts.join(' · ');
-    box.hidden = false;
-    return;
+    if (parts.length) txt = '这天可自由利用：' + parts.join(' · ');
+  } else {
+    const v = val(s);
+    const r = rangeOf(v);
+    txt = v
+      ? '这天' + SLOT_CN[s] + '可自由利用：' + (r ? durText(r.min) + '（' + r.s + '–' + r.e + '）' : v)
+      : '这天' + SLOT_CN[s] + '还没填可自由利用的时间';
+    if (autoPlanFromFree(ds)) txt += ' · 已照它填好计划时间';
   }
-  const v = val(s);
-  const r = rangeOf(v);
-  box.textContent = v
-    ? '这天' + SLOT_CN[s] + '可自由利用：' + (r ? durText(r.min) + '（' + r.s + '–' + r.e + '）' : v)
-    : '这天' + SLOT_CN[s] + '还没填可自由利用的时间';
+  if (!txt) { box.hidden = true; return; }
+  box.textContent = txt;
   box.hidden = false;
+}
+
+/** 计划使用时间还空着的时候，用「这天这一格可自由利用的时间」当默认值；返回这次是否填了 */
+function autoPlanFromFree(ds) {
+  if (planTouch) return false;
+  if ($('#taskDlg').classList.contains('review') || $('#taskDlg').classList.contains('vision')) return false;
+  const s = currentSlot();
+  if (s === 'day') return false;             // 全天没有具体起止
+  const r = freeRangeFor(ds, s);
+  if (!r) return false;
+  const v = planValue();
+  if (v.start === r.s && v.end === r.e) return false;   // 已经是这一段
+  if ((v.start || v.end) && !planAutoFill) return false; // 自己填过的时间不覆盖
+  planAutoFill = true;
+  setPlanTime(r.s, r.e);
+  return true;
 }
 
 /** 当前选中的时间段：am / pm / ev / day */
@@ -1979,6 +2010,11 @@ function setSlot(s) {
 /* 换了时间段，提示跟着变 */
 function slotPicked() {
   if ($('#taskDlg').classList.contains('review')) { syncSlotHint(); return; }
+  if (planAutoFill && !planTouch) {
+    // 刚才那几个数是按上一个时段自动填的：换时段就重新算，别把时段又拽回去
+    planAutoFill = false;
+    setPlanTime('', '');
+  }
   if (currentSlot() === 'day') {
     setPlanTime('', '');            // 全天就不需要具体起止
   } else {
@@ -2014,6 +2050,12 @@ function collectForm() {
   const vision = $('#taskDlg').classList.contains('vision');
   const review = !vision && $('#taskDlg').classList.contains('review');
   const date = $('#fDate').value || todayISO();
+  // 计划使用时间空着：默认就是上面那行「可自由利用的时间」
+  let pv = planValue();
+  if (!review && !vision && !pv.start && !pv.end) {
+    const fr = freeRangeFor(date, currentSlot());
+    if (fr) pv = { start: fr.s, end: fr.e };
+  }
   // 远景：起始 + 终止，最少一天
   let endDate = vision ? ($('#fEndDate').value || date) : (old ? old.endDate : '');
   if (vision && endDate < date) endDate = date;
@@ -2024,9 +2066,9 @@ function collectForm() {
     notes: $('#fNote').value,
     date,
     endDate,
-    time: review || vision ? '' : planValue().start,
+    time: review || vision ? '' : pv.start,
     slot: vision ? 'day' : currentSlot(),
-    end: review || vision ? '' : planValue().end,
+    end: review || vision ? '' : pv.end,
     deferred: vision || review ? false : $('#fDefer').checked,
     reopened: old ? old.reopened : [],
     category: catInput ? catInput.value : (old ? old.category : (store.settings.lastCat || 'self')),
