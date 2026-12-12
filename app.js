@@ -3339,15 +3339,26 @@ async function init() {
   if (askNew) setTimeout(() => focusQuick(), 400);
 
   if ('serviceWorker' in navigator && location.protocol.startsWith('http')) {
-    // 新版本装好后自动刷一次，省得看到旧页面
+    // 新版本装好后自动刷一次，省得看到旧页面。
+    // 正在编辑（有对话框开着）就先等一等，等他关掉再刷，别把没保存的东西冲掉。
+    const reloadWhenIdle = () => {
+      if (document.querySelector('dialog[open]')) { setTimeout(reloadWhenIdle, 1500); return; }
+      location.reload();
+    };
     navigator.serviceWorker.addEventListener('controllerchange', () => {
       try {
         if (sessionStorage.getItem('sw.reload')) return;
         sessionStorage.setItem('sw.reload', '1');
       } catch (_) {}
-      location.reload();
+      setTimeout(reloadWhenIdle, 600);
     });
-    navigator.serviceWorker.register('/sw.js', { updateViaCache: 'none' }).catch(() => {});
+    navigator.serviceWorker.register('/sw.js', { updateViaCache: 'none' }).then((reg) => {
+      // 窗口一直开着也主动查一下有没有新版：五分钟一次，切回来、点回来也查
+      const check = () => { try { reg.update(); } catch (_) {} };
+      setInterval(check, 5 * 60 * 1000);
+      document.addEventListener('visibilitychange', () => { if (!document.hidden) check(); });
+      window.addEventListener('focus', check);
+    }).catch(() => {});
     setTimeout(() => { try { sessionStorage.removeItem('sw.reload'); } catch (_) {} }, 6000);
   }
   window.addEventListener('beforeinstallprompt', (e) => { e.preventDefault(); window.__deferredPrompt = e; });
