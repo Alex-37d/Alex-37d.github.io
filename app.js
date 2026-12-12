@@ -1748,8 +1748,15 @@ function bindEvents() {
   $('#panelClose').onclick = closePanel;
   $('#panelGrab').onclick = closePanel;
   $('#scrim').onclick = closePanel;
-  window.addEventListener('resize', debounce(layoutStage, 120));
-  window.addEventListener('orientationchange', () => setTimeout(layoutStage, 260));
+  // 窗口宽窄变了（比如手机转屏），圆点的摆法要跟着换，所以重画一次
+  let lastNarrow = window.innerWidth <= 700;
+  const reflow = () => {
+    layoutStage();
+    const n = window.innerWidth <= 700;
+    if (n !== lastNarrow) { lastNarrow = n; render(); }
+  };
+  window.addEventListener('resize', debounce(reflow, 120));
+  window.addEventListener('orientationchange', () => setTimeout(reflow, 260));
 
   // 编辑器
   $('#taskForm').addEventListener('submit', (e) => { e.preventDefault(); saveEditor(); });
