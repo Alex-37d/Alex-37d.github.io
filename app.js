@@ -299,6 +299,13 @@ function freeLabel(v) {
   if (r) return durText(r.min);
   return String(v || '').trim();
 }
+/** 一条任务的「计划使用时间」有多长（分钟）；没填或填错算 0 */
+function planMinutes(task) {
+  if (!task) return 0;
+  const a = toMin(task.time);
+  const b = toMin(task.end);
+  return a >= 0 && b > a ? b - a : 0;
+}
 
 /* ---- 计划使用时间：对话框里那两个「时:分」下拉 ---- */
 const PLAN_HOURS = (() => {
@@ -941,7 +948,9 @@ function renderSearch() {
   head.innerHTML = `<b style="font-size:14px">搜索结果</b><span class="wk" style="color:var(--text-3);font-size:11.5px">${list.length} 项</span><i style="flex:1;height:1px;background:var(--line)"></i>`;
   root.appendChild(head);
   const ql = q.toLowerCase();
-  for (const o of list.slice(0, 300)) {
+  const shown = list.slice(0, 300);
+  let totalMin = 0;
+  for (const o of shown) {
     const row = el('div', 'srline');
     row.dataset.occ = o.key;
     const d = parseISO(o.date);
@@ -952,11 +961,23 @@ function renderSearch() {
       ? esc(title.slice(0, idx)) + '<mark>' + esc(title.slice(idx, idx + q.length)) + '</mark>' + esc(title.slice(idx + q.length))
       : esc(title);
     row.appendChild(tt);
-    const cat = store.cat(o.category);
+    // 计划使用时间只显示结算出来的时长
+    const mins = planMinutes(o.task);
+    if (mins) {
+      totalMin += mins;
+      row.appendChild(el('span', 'dur', durText(mins)));
+    }
     const pill = el('span', 'cat-pill', taskPillName(o.task));
     pill.style.cssText = taskStyle(o.task);
     row.appendChild(pill);
     root.appendChild(row);
+  }
+  if (totalMin > 0) {
+    const foot = el('div', 'srtotal');
+    foot.appendChild(el('span', 'dt', '合计'));
+    foot.appendChild(el('span', 'tt', '这些任务的计划使用时间'));
+    foot.appendChild(el('span', 'dur', durText(totalMin)));
+    root.appendChild(foot);
   }
 }
 
