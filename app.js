@@ -187,6 +187,7 @@ function sanitize(t) {
     notes: String(t.notes || '').slice(0, 5000),
     date: /^\d{4}-\d{2}-\d{2}$/.test(t.date || '') ? t.date : todayISO(),
     time: /^\d{2}:\d{2}$/.test(t.time || '') ? t.time : '',
+    slot: /^(am|pm|ev|day)$/.test(t.slot || '') ? t.slot : '',
     end: /^\d{2}:\d{2}$/.test(t.end || '') ? t.end : '',
     category: fixCat(t.category),
     priority: clamp(Number(t.priority) || 0, 0, 3),
@@ -219,15 +220,18 @@ function repeatShort(task) {
 const isRepeating = (task) => !!(task.repeat && task.repeat.freq !== 'none');
 
 /* 一天分三段：早上 7:30–11:55，下午 13:20–17:55，晚上 18:30–22:30。
-   按开始时间归段；没写时间的算「全天」。 */
+   填了开始时间就按时间归段；只选了时间段没填时间的，按选的那段算；都没有算「全天」。 */
 const SLOT_CN = { am: '早上', pm: '下午', ev: '晚上', day: '全天' };
 function slotOf(task) {
   const t = (task && task.time) || '';
-  if (!/^\d{2}:\d{2}$/.test(t)) return 'day';
-  const h = Number(t.slice(0, 2)) + Number(t.slice(3)) / 60;
-  if (h < 12) return 'am';
-  if (h < 18.5) return 'pm';
-  return 'ev';
+  if (/^\d{2}:\d{2}$/.test(t)) {
+    const h = Number(t.slice(0, 2)) + Number(t.slice(3)) / 60;
+    if (h < 12) return 'am';
+    if (h < 18.5) return 'pm';
+    return 'ev';
+  }
+  const s = (task && task.slot) || '';
+  return /^(am|pm|ev)$/.test(s) ? s : 'day';
 }
 
 /** 这条任务在 dateISO 这天是否发生 */
@@ -543,6 +547,8 @@ function rowFor(o) {
   const meta = el('div', 'meta');
   if (o.task.time) {
     meta.appendChild(el('span', 'tpill', o.task.time + (o.task.end ? '–' + o.task.end : '')));
+  } else if (slotOf(o.task) !== 'day') {
+    meta.appendChild(el('span', 'tpill', SLOT_CN[slotOf(o.task)]));
   }
   const pill = el('span', 'cat-pill', cat.name);
   meta.appendChild(pill);
@@ -747,6 +753,8 @@ function panelRow(o) {
   const meta = el('div', 'meta');
   if (o.task.time) {
     meta.appendChild(el('span', 'tpill', o.task.time + (o.task.end ? '–' + o.task.end : '')));
+  } else if (slotOf(o.task) !== 'day') {
+    meta.appendChild(el('span', 'tpill', SLOT_CN[slotOf(o.task)]));
   }
   const pill = el('span', 'cat-pill', cat.name);
   meta.appendChild(pill);
@@ -896,7 +904,7 @@ function openEditor(prefill) {
   $('#fDate').value = task ? task.date : (p.date || state.selected);
   $('#fTime').value = task ? task.time || '' : (p.time || '');
   $('#fEnd').value = task ? task.end || '' : (p.end || '');
-  syncSlotHint();
+  setSlot(task ? slotOf(task) : (p.slot || (p.time ? slotOf({ time: p.time }) : 'day')));
   const pri = task ? task.priority : 1;
   $$('#fPri input').forEach((r) => { r.checked = Number(r.value) === pri; });
   const rep = task ? task.repeat : { freq: 'none', interval: 1, until: '' };
@@ -925,9 +933,41 @@ function syncSlotHint() {
   const box = $('#slotHint');
   if (!box) return;
   const t = $('#fTime').value;
-  box.textContent = t
-    ? '会放进月历格子的「' + SLOT_CN[slotOf({ time: t })] + '」那一格。'
-    : '留空表示全天，圆点显示在日期右边。';
+  const s = currentSlot();
+  if (t) {
+    box.textContent = '会放进月历格子的「' + SLOT_CN[slotOf({ time: t })] + '」那一格。';
+  } else if (s === 'day') {
+    box.textContent = '没写时间，算全天，圆点显示在日期右边。';
+  } else {
+    box.textContent = '会放进月历格子的「' + SLOT_CN[s] + '」那一格（不用填具体几点）。';
+  }
+}
+
+/** 当前选中的时间段：am / pm / ev / day */
+function currentSlot() {
+  const r = $('#fSlot input:checked');
+  return r ? r.value : 'day';
+}
+function setSlot(s) {
+  const r = document.querySelector('#fSlot input[value="' + (s || 'day') + '"]');
+  if (r) r.checked = true;
+  syncSlotHint();
+}
+/* 选了时间段但和已填的时间对不上，就把时间清掉，保持两边一致 */
+function slotPicked() {
+  const s = currentSlot();
+  const t = $('#fTime').value;
+  if (s === 'day' || (t && slotOf({ time: t }) !== s)) {
+    $('#fTime').value = '';
+    $('#fEnd').value = '';
+  }
+  syncSlotHint();
+}
+/* 手动改了时间，时间段跟着时间走 */
+function timeChanged() {
+  const t = $('#fTime').value;
+  if (t) setSlot(slotOf({ time: t }));
+  else syncSlotHint();
 }
 
 function renderCatChooser(selected) {
@@ -958,6 +998,7 @@ function collectForm() {
     notes: $('#fNote').value,
     date: $('#fDate').value || todayISO(),
     time: $('#fTime').value,
+    slot: currentSlot(),
     end: $('#fEnd').value,
     category: catInput ? catInput.value : (store.settings.lastCat || 'self'),
     priority: Number(($('#fPri input:checked') || {}).value) || 0,
@@ -1670,7 +1711,9 @@ function bindEvents() {
     $('#quickText').focus();
     toast('已添加：' + task.title, '撤销', () => { store.remove(task.id); pushDelete(task.id); render(); }, 5000);
   });
-  $('#fTime').addEventListener('input', syncSlotHint);
+  $('#fTime').addEventListener('input', timeChanged);
+  $('#fTime').addEventListener('change', timeChanged);
+  $('#fSlot').addEventListener('change', slotPicked);
   $('#panelClose').onclick = closePanel;
   $('#panelGrab').onclick = closePanel;
   $('#scrim').onclick = closePanel;

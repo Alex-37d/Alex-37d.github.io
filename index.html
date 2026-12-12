@@ -476,6 +476,10 @@ dialog::backdrop{ background:rgba(9,14,24,.5); -webkit-backdrop-filter:blur(2px)
 .pri input{ position:absolute; opacity:0; pointer-events:none; }
 .pri label{ flex:1; text-align:center; font-size:13px; font-weight:600; padding:9px 0; border-radius:9px; border:1.5px solid var(--line-strong); cursor:pointer; color:var(--text-2); transition:all .14s; }
 .pri input:checked + label{ border-color:var(--accent); background:var(--accent-soft); color:var(--accent); }
+.seg{ display:flex; gap:6px; }
+.seg input{ position:absolute; opacity:0; pointer-events:none; }
+.seg label{ flex:1; text-align:center; font-size:13px; font-weight:600; padding:10px 0; border-radius:9px; border:1.5px solid var(--line-strong); cursor:pointer; color:var(--text-2); transition:all .14s; }
+.seg input:checked + label{ border-color:var(--accent); background:var(--accent-soft); color:var(--accent); }
 .dlg-list{ display:flex; flex-direction:column; gap:6px; }
 .setrow{ display:flex; align-items:center; gap:12px; padding:12px 0; border-bottom:1px solid var(--line); }
 .setrow:last-child{ border-bottom:0; }
@@ -666,12 +670,21 @@ dialog::backdrop{ background:rgba(9,14,24,.5); -webkit-backdrop-filter:blur(2px)
         <input type="date" id="fDate" required>
       </div>
       <div class="field">
-        <label for="fTime">几点（可留空）</label>
+        <label>时间段</label>
+        <div class="seg" id="fSlot">
+          <input type="radio" name="fslot" id="slotAm" value="am"><label for="slotAm">早上</label>
+          <input type="radio" name="fslot" id="slotPm" value="pm"><label for="slotPm">下午</label>
+          <input type="radio" name="fslot" id="slotEv" value="ev"><label for="slotEv">晚上</label>
+          <input type="radio" name="fslot" id="slotDay" value="day" checked><label for="slotDay">全天</label>
+        </div>
+        <span class="hint" id="slotHint"></span>
+      </div>
+      <div class="field">
+        <label for="fTime">具体几点（可留空）</label>
         <div class="row">
           <input type="time" id="fTime" aria-label="开始时间">
           <input type="time" id="fEnd" aria-label="结束时间">
         </div>
-        <span class="hint" id="slotHint"></span>
       </div>
       <div class="field">
         <label>分类</label>
