@@ -450,10 +450,12 @@ function renderMonth() {
     head.appendChild(allday);
     cell.appendChild(head);
 
-    // 早 / 午 / 晚 三段，斜线隔开，每段放对应时间段的彩色圆点
+    // 早 / 午 / 晚 三段：两条斜线，一条从左下角连到右边中间，一条从左边中间连到右上角
     const bands = el('div', 'bands');
-    bands.appendChild(el('i', 'ln a'));
-    bands.appendChild(el('i', 'ln b'));
+    bands.innerHTML = '<svg class="slv" viewBox="0 0 100 100" preserveAspectRatio="none" aria-hidden="true">'
+      + '<line x1="0" y1="67" x2="100" y2="27"></line>'
+      + '<line x1="0" y1="100" x2="100" y2="60"></line>'
+      + '</svg>';
     for (const k of ['am', 'pm', 'ev']) {
       const band = el('div', 'band ' + k);
       slots[k].slice(0, 3).forEach((o) => band.appendChild(mkDot(o)));
