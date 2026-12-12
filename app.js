@@ -78,13 +78,14 @@ const DEFAULT_CATEGORIES = [
   { id: 'work', name: '工作', color: '#2563eb' },
   { id: 'class', name: '课堂学习', color: '#7c3aed' },
   { id: 'self', name: '自习', color: '#0891b2' },
-  { id: 'rest', name: '休息', color: '#0d9488' }
+  { id: 'rest', name: '休息', color: '#0d9488' },
+  { id: 'exam', name: '考试', color: '#dc2626' }
 ];
 
 /* 老分类（工作/学习/生活/社交/其他）→ 新分类的对应关系。
    学习拆成「课堂学习」和「自习」；生活、社交合并成「休息」。 */
-const CAT_ALIAS = { study: 'class', life: 'rest', social: 'rest', default: 'rest', exam: 'class' };
-const LEGACY_CAT = /^(study|life|social|default|exam)$/;
+const CAT_ALIAS = { study: 'class', life: 'rest', social: 'rest', default: 'rest' };
+const LEGACY_CAT = /^(study|life|social|default)$/;
 const fixCat = (id) => CAT_ALIAS[id] || id || 'rest';
 
 const store = {
@@ -1574,8 +1575,9 @@ function bindEvents() {
   $('#btnPrev').onclick = () => shift(-1);
   $('#btnNext').onclick = () => shift(1);
   $('#btnToday').onclick = goToday;
-  $('#btnAdd') && ($('#btnAdd').onclick = () => focusQuick());
-  $('#fab').onclick = () => focusQuick();
+  $('#btnAdd') && ($('#btnAdd').onclick = () => openEditor({ date: state.selected }));
+  // 加号直接弹出完整的新建窗口（和点已有任务时的编辑窗口同一个）
+  $('#fab').onclick = () => openEditor({ date: state.selected });
   $('#btnTheme').onclick = toggleTheme;
   $('#btnSettings').onclick = openSettings;
   $('#btnSync').onclick = async () => {
@@ -1984,13 +1986,21 @@ async function init() {
   window.addEventListener('beforeinstallprompt', (e) => { e.preventDefault(); window.__deferredPrompt = e; });
 }
 
-/* 分类改版（学习→课堂学习/自习，生活+社交→休息）只迁移一次：
-   本机任务改分类、换成新分类表，并把结果推回云端。 */
+/* 分类改版只迁移一次：先拆「课堂学习/自习」、合并「休息」，
+   后来再加「考试」分类，并把导入的考试任务改成考试色。 */
 function ensureCats() {
-  if (localStorage.getItem('cal.cats.v3')) return;
-  localStorage.setItem('cal.cats.v3', '1');
-  store.categories = DEFAULT_CATEGORIES.slice();
-  for (const t of store.tasks) t.category = fixCat(t.category);
+  if (localStorage.getItem('cal.cats.v4')) return;
+  localStorage.setItem('cal.cats.v4', '1');
+  if (!store.categories.some((c) => c.id === 'exam')) {
+    store.categories.push({ id: 'exam', name: '考试', color: '#dc2626' });
+  }
+  for (const t of store.tasks) {
+    if (/^exam-/i.test(t.id) || (t.category === 'class' && /考试|期末|期中|测验/.test(t.title))) {
+      t.category = 'exam';
+    } else {
+      t.category = fixCat(t.category);
+    }
+  }
   store.save();
   if (!sync.base()) { render(); return; }
   sync.pushProfile();
