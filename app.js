@@ -279,6 +279,20 @@ function durText(mins) {
   if (!h) return m + ' 分钟';
   return m ? h + ' 小时 ' + m + ' 分' : h + ' 小时';
 }
+/** 老数据是「3」或「3 小时」这样的纯时长，换成这种写法等于多少分钟 */
+function legacyMinutes(v) {
+  const s = String(v || '').trim();
+  if (!s) return 0;
+  let m = /^(\d+(?:\.\d+)?)\s*(?:个)?(?:小时|h)$/i.exec(s);
+  if (m) return Math.round(Number(m[1]) * 60);
+  m = /^(\d+(?:\.\d+)?)$/.exec(s);
+  if (m) return Math.round(Number(m[1]) * 60);
+  m = /^(\d+)\s*分钟$/.exec(s);
+  if (m) return Number(m[1]);
+  m = /^(\d+)\s*(?:个)?小时\s*(\d+)\s*分?$/.exec(s);
+  if (m) return Number(m[1]) * 60 + Number(m[2]);
+  return 0;
+}
 /** 这一段显示成什么：有时间段就显示时长，老数据原样显示 */
 function freeLabel(v) {
   const r = rangeOf(v);
@@ -944,6 +958,19 @@ function panelDayFree(ds) {
     const label = pair[1];
     const raw = String(note[key] || '').trim();
     const r = rangeOf(raw);
+    // 以前手打的「3」「3 小时」：按这一段的起点换算成时间段，顺手存回去
+    let s0 = r ? r.s : '';
+    let e0 = r ? r.e : '';
+    if (!s0) {
+      const mins = legacyMinutes(raw);
+      if (mins > 0) {
+        const a = toMin(SLOT_SPAN[key][0]);
+        const b = Math.min(toMin(SLOT_SPAN[key][1]), a + mins);
+        s0 = hhmm(a);
+        e0 = hhmm(b);
+        saveDayNote(ds, key, s0 + '-' + e0);
+      }
+    }
     const row = el('div', 'dfrow');
     row.appendChild(el('span', 'dfl', label));
     const timeBox = el('div', 'dftime');
@@ -955,13 +982,13 @@ function panelDayFree(ds) {
       inp.setAttribute('aria-label', label + aria);
       return inp;
     };
-    const from = mkTime('可自由利用的起始时间', r ? r.s : '');
-    const to = mkTime('可自由利用的结束时间', r ? r.e : '');
+    const from = mkTime('可自由利用的起始时间', s0);
+    const to = mkTime('可自由利用的结束时间', e0);
     timeBox.appendChild(from);
     timeBox.appendChild(el('span', 'dash', '–'));
     timeBox.appendChild(to);
     row.appendChild(timeBox);
-    const sum = el('span', 'dfsum', r ? durText(r.min) : raw);
+    const sum = el('span', 'dfsum', r ? durText(r.min) : (s0 && e0 ? durText(toMin(e0) - toMin(s0)) : raw));
     row.appendChild(sum);
 
     const commit = () => {
