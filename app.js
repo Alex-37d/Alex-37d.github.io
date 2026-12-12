@@ -1330,16 +1330,20 @@ function renderVision() {
     const w = ((daysBetween(sp.s, sp.e) + 1) / totalDays) * 100;
     bar.style.width = Math.max(0.8, w) + '%';
     // 起点和终点直接写在条的两头：窄屏、左右滚动时也不会不知道它从哪天到哪天
+    const rightPct = x(sp.s) + Math.max(0.8, w);
     if (w >= 11) {
       bar.appendChild(el('i', 'vb-d s', fmtMD(sp.s)));
       bar.appendChild(el('span', 'vb-t', sp.t.title));
       bar.appendChild(el('i', 'vb-d e', fmtMD(sp.e)));
-    } else if (w >= 4) {
-      bar.appendChild(el('span', 'vb-r', `${fmtMD(sp.s)}–${fmtMD(sp.e)}`));
     } else {
-      // 太短了写不进条里，就把日期贴在条的右边，条本身还在
+      // 条太窄，日期写不进去：贴到条的旁边（快到右边界就贴左边，免得被切掉）
       const mini = el('i', 'vis-mini', `${fmtMD(sp.s)}–${fmtMD(sp.e)}`);
-      mini.style.left = (x(sp.s) + Math.max(0.8, w)) + '%';
+      if (rightPct > 86) {
+        mini.classList.add('left');
+        mini.style.right = (100 - x(sp.s)) + '%';
+      } else {
+        mini.style.left = rightPct + '%';
+      }
       track.appendChild(mini);
     }
     bar.title = `${sp.t.title}\n${fmtMD(sp.s)} – ${fmtMD(sp.e)} · ${daysBetween(sp.s, sp.e) + 1} 天`;
