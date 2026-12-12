@@ -732,6 +732,14 @@ dialog::backdrop{ background:rgba(9,14,24,.5); -webkit-backdrop-filter:blur(2px)
         <label for="fDate">哪一天</label>
         <input type="date" id="fDate" required>
       </div>
+      <div class="field" id="repScopeWrap" hidden>
+        <label>这条是重复任务</label>
+        <div class="seg" id="fScope">
+          <input type="radio" name="fscope" id="scopeOne" value="one" checked><label for="scopeOne">只改这一天</label>
+          <input type="radio" name="fscope" id="scopeAll" value="all"><label for="scopeAll">整条重复都改</label>
+        </div>
+        <span class="hint">「只改这一天」会把这天单独拿出来改，其它重复的日子不动。</span>
+      </div>
       <div class="field">
         <label id="slotLabel">时间段</label>
         <div class="seg" id="fSlot">

@@ -196,6 +196,7 @@ function sanitize(t) {
     doneAt: t.doneAt || '',
     repeat,
     completedDates: Array.isArray(t.completedDates) ? t.completedDates.filter((d) => /^\d{4}-\d{2}-\d{2}$/.test(d)).slice(-500) : [],
+    exdates: Array.isArray(t.exdates) ? t.exdates.filter((d) => /^\d{4}-\d{2}-\d{2}$/.test(d)).slice(-500) : [],
     createdAt: t.createdAt || new Date().toISOString(),
     updatedAt: t.updatedAt || new Date().toISOString()
   };
@@ -339,6 +340,8 @@ function occursOn(task, dateISO) {
   if (!r.freq || r.freq === 'none') return task.date === dateISO;
   if (dateISO < task.date) return false;
   if (r.until && dateISO > r.until) return false;
+  // 被单独改过 / 删过的那几天，从重复里排除
+  if ((task.exdates || []).indexOf(dateISO) >= 0) return false;
   const n = Math.max(1, Number(r.interval) || 1);
   const d0 = parseISO(task.date), d1 = parseISO(dateISO);
   switch (r.freq) {
@@ -977,6 +980,14 @@ function panelDayFree(ds) {
       if (m && mins.indexOf(m) < 0) mins.push(m);
     }
     mins.sort();
+    // 小时只给 06–23（凌晨那几档用不上）；已经存着的其它钟点照样列出来，不动数据
+    const hours = [];
+    for (let h = 6; h <= 23; h++) hours.push(String(h).padStart(2, '0'));
+    for (const v of [r ? r.s : '', r ? r.e : '']) {
+      const hh = v ? v.slice(0, 2) : '';
+      if (hh && hours.indexOf(hh) < 0) hours.push(hh);
+    }
+    hours.sort();
 
     const row = el('div', 'dfrow');
     row.appendChild(el('span', 'dfl', label));
@@ -986,10 +997,7 @@ function panelDayFree(ds) {
       s.className = 'dfs';
       s.setAttribute('aria-label', label + aria + '的小时');
       s.appendChild(new Option('--', ''));
-      for (let h = 0; h < 24; h++) {
-        const v = String(h).padStart(2, '0');
-        s.appendChild(new Option(v, v));
-      }
+      for (const v of hours) s.appendChild(new Option(v, v));
       s.value = val ? val.slice(0, 2) : '';
       return s;
     };
@@ -1359,7 +1367,20 @@ function deleteOcc(key) {
   const task = store.get(taskId);
   if (!task) return;
   if (isRepeating(task) && dateISO !== task.date) {
-    toast('这是重复任务中的一个，删除会删掉整条重复', null, null, 2600);
+    // 重复里的这一天：只把这一天去掉，其它天照旧
+    const before = (task.exdates || []).slice();
+    task.exdates = Array.from(new Set(before.concat([dateISO]))).sort();
+    task.updatedAt = new Date().toISOString();
+    store.upsert(task);
+    pushTask(task);
+    render();
+    toast('已删掉这天，其它重复还在', '撤销', () => {
+      task.exdates = before;
+      task.updatedAt = new Date().toISOString();
+      store.upsert(task);
+      pushTask(task);
+      render();
+    }, 6000);
     return;
   }
   const backup = JSON.parse(JSON.stringify(task));
@@ -1377,6 +1398,7 @@ function deleteOcc(key) {
    7. 任务编辑器
    --------------------------------------------------------------- */
 let editingId = null;
+let editOccDate = null;
 let returnFocus = null;
 
 function openEditor(prefill) {
@@ -1387,9 +1409,15 @@ function openEditor(prefill) {
   // 回顾表里的条目是另一套：只有日期 + 三类（实际执行 / 反思 / 结构性调整）
   const review = task ? isReview(task) : (state.mode === 'review');
   $('#taskDlg').classList.toggle('review', review);
-  $('#taskDlgTitle').textContent = (task
-    ? (isRepeating(task) && p.date && p.date !== task.date ? '编辑（整条重复）' : '编辑')
-    : '新建') + (review ? '回顾' : '');
+  // 从某一天点开一条重复任务：让它能只改这一天
+  editOccDate = task && isRepeating(task) && p.date ? p.date : null;
+  const scopeWrap = $('#repScopeWrap');
+  if (scopeWrap) {
+    scopeWrap.hidden = !editOccDate || review;
+    const one = $('#scopeOne');
+    if (one) one.checked = true;
+  }
+  $('#taskDlgTitle').textContent = (task ? '编辑' : '新建') + (review ? '回顾' : '');
   $('#slotLabel').textContent = review ? '类别' : '时间段';
   document.querySelector('label[for="slotAm"]').textContent = review ? '实际执行情况' : '早上';
   document.querySelector('label[for="slotPm"]').textContent = review ? '反思' : '下午';
@@ -1539,6 +1567,7 @@ function collectForm() {
     done: old ? old.done : false,
     doneAt: old ? old.doneAt : '',
     completedDates: old ? old.completedDates : [],
+    exdates: old ? old.exdates : [],
     createdAt: old ? old.createdAt : new Date().toISOString(),
     updatedAt: new Date().toISOString()
   });
@@ -1554,12 +1583,46 @@ function collectForm() {
 
 function saveEditor() {
   const task = collectForm();
+  const base = editingId ? store.get(editingId) : null;
+  const scopeWrap = $('#repScopeWrap');
+  const scope = scopeWrap && !scopeWrap.hidden ? (($('#fScope input:checked') || {}).value || 'one') : 'all';
+  const dlg = $('#taskDlg');
+
+  // 重复任务里只改这一天：把这天从重复里摘出去，单独存一条
+  if (base && isRepeating(base) && editOccDate && scope === 'one') {
+    const before = JSON.parse(JSON.stringify(base));
+    base.exdates = Array.from(new Set((base.exdates || []).concat([editOccDate]))).sort();
+    base.updatedAt = new Date().toISOString();
+    store.upsert(base);
+    pushTask(base);
+    const one = sanitize(Object.assign({}, task, {
+      id: uid(),
+      date: task.date || editOccDate,
+      repeat: { freq: 'none', interval: 1, until: '' },
+      exdates: [], done: false, doneAt: '', completedDates: [],
+      createdAt: new Date().toISOString(), updatedAt: new Date().toISOString()
+    }));
+    store.upsert(one);
+    pushTask(one);
+    state.selected = one.date;
+    state.cursor = parseISO(one.date);
+    if (dlg.open) dlg.close();
+    render();
+    toast('只改了这一天', '撤销', () => {
+      store.remove(one.id);
+      pushDelete(one.id);
+      store.upsert(before);
+      pushTask(before);
+      render();
+    }, 6000);
+    return;
+  }
+
   const isNew = !store.get(task.id);
   store.upsert(task);
   pushTask(task);
   state.selected = task.date;
   state.cursor = parseISO(task.date);
-  const dlg = $('#taskDlg');
   if (dlg.open) dlg.close();
   render();
   if (isNew) toast('已添加：' + task.title);
