@@ -253,7 +253,7 @@ svg.i{ display:inline-block; width:1.15em; height:1.15em; vertical-align:-.18em;
 .mcell .allday i.dn,
 .mcell .band i.dn{ opacity:.3; }
 .mcell .bands{ position:absolute; inset:19px 1px 3px; pointer-events:none; }
-.mcell .bands .ln{ position:absolute; left:0; width:100%; height:1px; background:var(--mline); transform:rotate(-5deg); }
+.mcell .bands .ln{ position:absolute; left:6%; width:94%; height:1px; background:var(--mline); transform:rotate(-10deg); transform-origin:100% 50%; }
 .mcell .bands .ln.a{ top:33.3%; }
 .mcell .bands .ln.b{ top:66.6%; }
 .mcell .band{ position:absolute; left:0; right:0; display:flex; align-items:center; justify-content:flex-end; gap:3px; padding-right:4px; }
@@ -282,6 +282,7 @@ svg.i{ display:inline-block; width:1.15em; height:1.15em; vertical-align:-.18em;
   .mcell .allday, .mcell .band{ gap:2px; padding-right:3px; }
   .mcell .allday i, .mcell .band i{ width:5px; height:5px; }
   .mcell .bands{ inset:17px 1px 2px; }
+  .mcell .bands .ln{ left:0; width:100%; transform:rotate(-15deg); }
 
   /* 月历铺满手机屏：高度由 JS 精确算出（见 layoutStage），横竖屏、有无刘海都准 */
   .stage{ padding-left:calc(8px + var(--safe-l)); padding-right:calc(8px + var(--safe-r)); padding-bottom:24px; }
@@ -583,6 +584,9 @@ dialog::backdrop{ background:rgba(9,14,24,.5); -webkit-backdrop-filter:blur(2px)
     <button role="tab" data-view="agenda" aria-selected="false" title="全部日程（A）">日程</button>
     <button role="tab" data-view="year" aria-selected="false" title="全年（Y）">年</button>
   </nav>
+  <button class="i-btn solid desk-add" id="btnAdd" hidden aria-label="新建任务">
+    <svg class="i"><use href="#i-plus"/></svg><span style="font-size:13.5px;font-weight:650">新建</span>
+  </button>
   <button class="i-btn" id="btnSync" title="同步状态" aria-label="同步状态">
     <span class="sync-dot" id="syncDot"></span><span class="sync-label" id="syncLabel">本地</span>
   </button>
