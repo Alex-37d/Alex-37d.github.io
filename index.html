@@ -1,0 +1,832 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>日程 · 我的待办</title>
+<meta name="description" content="在日历上安排要做的事，电脑和 iPhone 共用同一份数据。">
+<meta name="theme-color" content="#2563eb" media="(prefers-color-scheme: light)">
+<meta name="theme-color" content="#0c1017" media="(prefers-color-scheme: dark)">
+<!-- iPhone 添加到主屏幕所需 -->
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="日程">
+<meta name="apple-mobile-web-app-status-bar-style" content="default">
+<meta name="format-detection" content="telephone=no,date=no,address=no,email=no,url=no">
+<meta name="color-scheme" content="light dark">
+<link rel="manifest" href="/manifest.webmanifest">
+<link rel="icon" href="/icons/favicon.ico" sizes="any">
+<link rel="icon" href="/icons/icon-192.png" type="image/png">
+<link rel="apple-touch-icon" href="/icons/apple-touch-icon.png">
+<link rel="apple-touch-icon" sizes="180x180" href="/icons/apple-touch-icon.png">
+<link rel="mask-icon" href="/icons/mask-icon.svg" color="#2563eb">
+<style>
+/* ============================================================
+   设计令牌
+   ============================================================ */
+:root{
+  --font: -apple-system, BlinkMacSystemFont, "SF Pro SC", "SF Pro Text", "PingFang SC",
+          "Helvetica Neue", "Microsoft YaHei", "Noto Sans CJK SC", sans-serif;
+  --bg: #eef1f7;
+  --surface: #ffffff;
+  --surface-2: #f7f9fc;
+  --surface-3: #eef2f9;
+  --line: #e3e8f0;
+  --line-strong: #cfd8e6;
+  --text: #111a2b;
+  --text-2: #4d5c72;
+  --text-3: #8593a8;
+  --accent: #2563eb;
+  --accent-soft: #e6edfe;
+  --accent-ink: #ffffff;
+  --danger: #e5484d;
+  --danger-soft: #fdecec;
+  --ok: #12915a;
+  --warn: #d98324;
+  --today: #fff4d9;
+  --ring: 0 0 0 3px rgba(37,99,235,.28);
+  --shadow-1: 0 1px 2px rgba(16,24,40,.06), 0 1px 3px rgba(16,24,40,.10);
+  --shadow-2: 0 8px 24px -6px rgba(16,24,40,.18), 0 2px 6px rgba(16,24,40,.06);
+  --shadow-3: 0 24px 60px -12px rgba(16,24,40,.30);
+  --radius: 14px;
+  --header-h: 56px;
+  --safe-t: env(safe-area-inset-top, 0px);
+  --safe-b: env(safe-area-inset-bottom, 0px);
+  --safe-l: env(safe-area-inset-left, 0px);
+  --safe-r: env(safe-area-inset-right, 0px);
+  color-scheme: light;
+}
+:root[data-theme="dark"]{
+  --bg: #0c1017;
+  --surface: #151b26;
+  --surface-2: #1a2230;
+  --surface-3: #202a3a;
+  --line: #26303f;
+  --line-strong: #384457;
+  --text: #e9eef6;
+  --text-2: #a9b6c9;
+  --text-3: #74839a;
+  --accent: #5b93ff;
+  --accent-soft: #1c2c4a;
+  --accent-ink: #08111f;
+  --danger: #ff6b6f;
+  --danger-soft: #3a1d20;
+  --ok: #3ecf8e;
+  --warn: #f0a94b;
+  --today: #2a2413;
+  --ring: 0 0 0 3px rgba(91,147,255,.35);
+  --shadow-1: 0 1px 2px rgba(0,0,0,.5);
+  --shadow-2: 0 8px 24px -6px rgba(0,0,0,.6);
+  --shadow-3: 0 24px 60px -12px rgba(0,0,0,.7);
+  color-scheme: dark;
+}
+
+/* ============================================================
+   基础 / iOS 手感
+   ============================================================ */
+*,*::before,*::after{ box-sizing: border-box; }
+html,body{ height:100%; }
+html{ -webkit-text-size-adjust:100%; text-size-adjust:100%; }
+body{
+  margin:0; font-family:var(--font); background:var(--bg); color:var(--text);
+  font-size:15px; line-height:1.5;
+  -webkit-font-smoothing:antialiased; -moz-osx-font-smoothing:grayscale;
+  overscroll-behavior-y:none;
+  -webkit-tap-highlight-color:transparent;
+  -webkit-touch-callout:none;
+}
+h1,h2,h3,p{ margin:0; }
+button{ font:inherit; color:inherit; -webkit-appearance:none; appearance:none; background:none; border:0; padding:0; }
+button,[role=button],.chip,.mcell,.arow,.pitem{ touch-action:manipulation; cursor:pointer; }
+input,select,textarea{ font:inherit; color:var(--text); }
+/* iOS 上字号 < 16px 的输入框会触发自动放大，这里统一放大 */
+input[type=text],input[type=date],input[type=search],select,textarea{ font-size:16px; }
+a{ color:var(--accent); }
+svg.i{ display:inline-block; width:1.15em; height:1.15em; vertical-align:-.18em; flex:0 0 auto; fill:none;
+  stroke:currentColor; stroke-width:2; stroke-linecap:round; stroke-linejoin:round; }
+.i-btn svg.i{ width:20px; height:20px; }
+:focus-visible{ outline:none; box-shadow:var(--ring); border-radius:8px; }
+[hidden]{ display:none !important; }
+.sr{ position:absolute; width:1px; height:1px; padding:0; margin:-1px; overflow:hidden; clip:rect(0 0 0 0); white-space:nowrap; border:0; }
+
+::-webkit-scrollbar{ width:9px; height:9px; }
+::-webkit-scrollbar-thumb{ background:var(--line-strong); border-radius:8px; border:3px solid transparent; background-clip:content-box; }
+
+/* ============================================================
+   顶栏
+   ============================================================ */
+.topbar{
+  position:sticky; top:0; z-index:40; display:flex; align-items:center; gap:8px;
+  min-height:var(--header-h); padding:8px calc(12px + var(--safe-r)) 8px calc(12px + var(--safe-l));
+  padding-top:calc(6px + var(--safe-t));
+  background:color-mix(in srgb, var(--surface) 86%, transparent);
+  backdrop-filter:saturate(1.5) blur(16px);
+  -webkit-backdrop-filter:saturate(1.5) blur(16px);
+  border-bottom:1px solid var(--line);
+}
+.brand{ display:flex; align-items:center; gap:9px; min-width:0; flex:0 0 auto; }
+.brand-mark{ width:31px; height:31px; border-radius:9px; box-shadow:var(--shadow-1); flex:0 0 auto; }
+.brand-text{ display:flex; flex-direction:column; line-height:1.15; min-width:0; white-space:nowrap; }
+.brand-text b{ font-size:15px; letter-spacing:.2px; }
+.brand-text span{ font-size:11px; color:var(--text-3); }
+.spacer{ flex:1 1 auto; }
+
+.viewtabs{ display:flex; background:var(--surface-3); border-radius:10px; padding:3px; gap:2px; }
+.viewtabs button{
+  border:0; background:transparent; color:var(--text-2); padding:6px 12px; border-radius:8px;
+  font-size:13.5px; font-weight:600; cursor:pointer; transition:background .15s, color .15s, box-shadow .15s;
+}
+.viewtabs button:hover{ color:var(--text); }
+.viewtabs button[aria-selected="true"]{ background:var(--surface); color:var(--text); box-shadow:var(--shadow-1); }
+
+.i-btn{
+  display:inline-flex; align-items:center; justify-content:center; gap:6px;
+  min-width:38px; height:38px; padding:0 8px; border-radius:10px; border:1px solid transparent;
+  background:transparent; color:var(--text-2); cursor:pointer; transition:background .14s, color .14s, border-color .14s;
+}
+.i-btn:hover{ background:var(--surface-3); color:var(--text); }
+.i-btn:active{ transform:scale(.96); }
+.i-btn[disabled]{ opacity:.4; cursor:default; }
+.i-btn.solid{ background:var(--accent); color:var(--accent-ink); box-shadow:var(--shadow-1); }
+.i-btn.solid:hover{ filter:brightness(1.06); background:var(--accent); color:var(--accent-ink); }
+.sync-dot{ width:7px; height:7px; border-radius:50%; background:var(--text-3); flex:0 0 auto; }
+.sync-dot.on{ background:var(--ok); box-shadow:0 0 0 3px color-mix(in srgb, var(--ok) 22%, transparent); }
+.sync-dot.off{ background:var(--warn); }
+.sync-label{ font-size:11px; color:var(--text-3); white-space:nowrap; }
+@media (max-width: 820px){ .sync-label{ display:none; } .brand-text span{ display:none; } }
+@media (max-width: 560px){
+  .brand-text{ display:none; }
+  .topbar{ gap:6px; padding-left:calc(10px + var(--safe-l)); padding-right:calc(10px + var(--safe-r)); }
+  .viewtabs button{ padding:6px 9px; font-size:13px; }
+  .i-btn{ min-width:34px; height:36px; }
+}
+
+/* ============================================================
+   工具栏
+   ============================================================ */
+.toolbar{
+  display:flex; align-items:center; gap:8px; flex-wrap:wrap;
+  padding:10px calc(14px + var(--safe-r)) 4px calc(14px + var(--safe-l));
+}
+.toolbar .period{ display:flex; align-items:baseline; gap:8px; margin-right:2px; min-width:0; }
+.toolbar .period h1{ font-size:21px; font-weight:750; letter-spacing:.3px; white-space:nowrap; }
+.toolbar .period .sub{ font-size:12px; color:var(--text-3); white-space:nowrap; }
+.navgroup{ display:flex; align-items:center; gap:2px; background:var(--surface); border:1px solid var(--line); border-radius:11px; padding:2px; box-shadow:var(--shadow-1); }
+.today-btn{ font-weight:650; font-size:13.5px; height:32px; padding:0 10px; }
+.searchwrap{ position:relative; display:flex; align-items:center; }
+.searchwrap svg.i{ position:absolute; left:9px; color:var(--text-3); pointer-events:none; width:16px; height:16px; }
+.searchwrap input{
+  width:168px; height:36px; padding:0 12px 0 32px; border-radius:10px; border:1px solid var(--line-strong);
+  background:var(--surface); font-size:15px; -webkit-appearance:none; transition:width .18s, border-color .15s, box-shadow .15s;
+}
+.searchwrap input::placeholder{ color:var(--text-3); }
+.searchwrap input:focus{ outline:none; border-color:var(--accent); box-shadow:var(--ring); }
+.searchwrap input::-webkit-search-cancel-button{ -webkit-appearance:none; }
+@media (max-width: 900px){ .searchwrap input{ width:120px; } .searchwrap input:focus{ width:150px; } }
+@media (max-width: 480px){
+  .toolbar{ gap:6px; padding-top:8px; }
+  .toolbar .period h1{ font-size:19px; }
+  .searchwrap{ flex:1; }
+  .searchwrap input{ width:100%; }
+}
+
+/* ============================================================
+   布局
+   ============================================================ */
+.app{ display:grid; grid-template-columns:minmax(0,1fr); align-items:start; }
+@media (min-width: 1040px){
+  .app{ grid-template-columns:minmax(0,1fr) 372px; gap:16px; padding:4px 14px 18px; }
+  .panel{ position:sticky; top:calc(var(--header-h) + 10px); max-height:calc(100dvh - var(--header-h) - 22px); }
+}
+.stage{ min-width:0; padding:6px calc(14px + var(--safe-r)) 130px calc(14px + var(--safe-l)); }
+@media (min-width: 1040px){ .stage{ padding:6px 0 18px; } }
+.card{ background:var(--surface); border:1px solid var(--line); border-radius:var(--radius); box-shadow:var(--shadow-1); }
+.view{ animation:fade .16s ease; }
+@keyframes fade{ from{ opacity:0; transform:translateY(3px); } to{ opacity:1; transform:none; } }
+
+/* ============================================================
+   月视图
+   ============================================================ */
+.month{ padding:10px; }
+.month-head{ display:grid; grid-template-columns:repeat(7,minmax(0,1fr)); gap:6px; padding:2px 2px 8px; }
+.month-head div{ text-align:center; font-size:11.5px; font-weight:700; color:var(--text-3); letter-spacing:.4px; }
+.month-head div.we{ color:#e0788f; }
+:root[data-theme="dark"] .month-head div.we{ color:#ff9db0; }
+.month-grid{ display:grid; grid-template-columns:repeat(7,minmax(0,1fr)); gap:6px; }
+.mcell{
+  position:relative; display:flex; flex-direction:column; gap:3px; min-height:106px; padding:5px 5px 4px;
+  border-radius:10px; border:1px solid transparent; background:var(--surface-2); cursor:pointer;
+  transition:background .14s, border-color .14s, box-shadow .14s; overflow:hidden;
+}
+.mcell:hover{ background:var(--surface-3); }
+.mcell.out{ opacity:.42; background:transparent; }
+.mcell.we{ background:color-mix(in srgb, var(--surface-3) 62%, var(--surface)); }
+.mcell.today{ background:var(--today); border-color:color-mix(in srgb, var(--warn) 45%, transparent); }
+.mcell.sel{ border-color:var(--accent); box-shadow:0 0 0 1px var(--accent) inset; }
+.mcell .dnum{ display:flex; align-items:center; justify-content:space-between; gap:4px; }
+.mcell .dnum b{ font-size:12.5px; font-weight:650; color:var(--text-2); width:21px; height:21px; display:grid; place-items:center; border-radius:7px; }
+.mcell.today .dnum b{ background:var(--warn); color:#fff; }
+.mcell.out .dnum b{ color:var(--text-3); }
+.mcell .cnt{ font-size:10px; color:var(--text-3); font-weight:650; }
+.mcell .mcnt{ display:none; }
+.mcell .chips{ display:flex; flex-direction:column; gap:2px; overflow:hidden; }
+.chip{
+  display:flex; align-items:center; gap:4px; padding:1px 5px; border-radius:5px; font-size:11px; line-height:1.55;
+  background:var(--chip-bg, var(--surface-3)); color:var(--chip-c, var(--text)); border:0; font-family:inherit;
+  text-align:left; width:100%; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; transition:filter .12s;
+}
+.chip:hover{ filter:brightness(.96); }
+.chip .dot{ width:5px; height:5px; border-radius:50%; background:var(--chip-c, var(--accent)); flex:0 0 auto; }
+.chip .n{ overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+.chip .rp{ font-size:9.5px; opacity:.7; flex:0 0 auto; }
+.chip.done .n{ text-decoration:line-through; opacity:.65; }
+.mcell .dots{ display:none; gap:3px; flex-wrap:wrap; padding-top:1px; }
+.mcell .dots i{ width:5px; height:5px; border-radius:50%; display:block; background:var(--dc,var(--accent)); }
+.mcell .more{ font-size:10px; color:var(--text-3); font-weight:650; padding-left:2px; }
+@media (max-width: 700px){
+  .month{ padding:6px; }
+  .month-grid, .month-head{ gap:4px; }
+  .mcell{ min-height:0; padding:4px; border-radius:9px; }
+  .mcell .chips{ display:none; }
+  .mcell .dots{ display:none; }
+  .mcell .cnt{ display:none; }
+  /* 手机上一格只有手指那么宽，用一个小数字角标代替列任务文字 */
+  .mcell .mcnt{
+    display:grid; place-items:center; min-width:17px; height:17px; padding:0 4px; margin-left:auto;
+    border-radius:9px; background:var(--accent-soft); color:var(--accent);
+    font-size:10.5px; font-weight:750; line-height:1;
+  }
+  .mcell.today .mcnt{ background:rgba(255,255,255,.85); color:var(--warn); }
+  .mcell.out .mcnt{ opacity:.5; }
+  .mcell .dnum b{ font-size:12.5px; width:20px; height:20px; }
+  .mcell .more{ display:none; }
+  .mcell .dots i{ width:5px; height:5px; }
+
+  /* 月历铺满手机屏：高度由 JS 精确算出（见 layoutStage），横竖屏、有无刘海都准 */
+  .stage{ padding-left:calc(8px + var(--safe-l)); padding-right:calc(8px + var(--safe-r)); padding-bottom:24px; }
+  #view-month{ display:flex; flex-direction:column; }
+  .month-grid{ grid-auto-rows:minmax(44px, 1fr); }
+  .month-grid.fill{ height:calc(var(--stage-h, 0px) - 66px); }
+  body.panel-open .month-grid.fill{ height:calc(var(--stage-h-panel, 320px) - 66px); }
+}
+
+/* 手机端浮动按钮移到日历下方偏左，少挡格子 */
+@media (max-width: 700px){
+  .fab{ width:52px; height:52px; right:calc(14px + var(--safe-r)); bottom:calc(14px + var(--safe-b)); opacity:.94; }
+}
+
+/* ============================================================
+   本周清单（无时间轴）
+   ============================================================ */
+.weeklist{ padding:6px 8px 12px; }
+.wl-day{ padding:8px 6px; border-bottom:1px solid var(--line); }
+.wl-day:last-child{ border-bottom:0; }
+.wl-day.today{ background:color-mix(in srgb, var(--today) 55%, transparent); border-radius:10px; }
+.wl-day.sel{ box-shadow:0 0 0 1.5px var(--accent) inset; border-radius:10px; }
+.wl-h{ display:flex; align-items:center; gap:8px; padding:2px 4px 6px; }
+.wl-h .wd{ font-size:16px; font-weight:750; }
+.wl-h.today .wd{ color:var(--warn); }
+.wl-h .dt{ font-size:12px; color:var(--text-3); font-variant-numeric:tabular-nums; }
+.wl-h .rel{ font-size:11px; color:var(--accent); background:var(--accent-soft); border-radius:99px; padding:1px 7px; font-weight:650; }
+.wl-h .n{ margin-left:auto; font-size:11.5px; color:var(--text-3); }
+.wl-items{ display:flex; flex-direction:column; gap:4px; }
+.wl-empty{ font-size:13px; color:var(--text-3); padding:2px 4px 4px; }
+
+/* ============================================================
+   日程列表 / 年视图
+   ============================================================ */
+.agenda{ padding:12px 14px 20px; }
+.agenda .g{ margin-bottom:14px; }
+.agenda .ghead{ display:flex; align-items:center; gap:8px; margin:0 0 4px; }
+.agenda .ghead b{ font-size:14px; }
+.agenda .ghead .wk{ font-size:11.5px; color:var(--text-3); }
+.agenda .ghead .ln{ flex:1; height:1px; background:var(--line); }
+.arow{
+  display:flex; align-items:flex-start; gap:10px; padding:9px 8px; border-radius:10px; cursor:pointer;
+  border:1px solid transparent; transition:background .12s, border-color .12s;
+}
+.arow:hover{ background:var(--surface-2); border-color:var(--line); }
+.check{
+  width:20px; height:20px; border-radius:50%; border:2px solid var(--line-strong); background:transparent;
+  cursor:pointer; flex:0 0 auto; margin-top:2px; display:grid; place-items:center; padding:0; color:var(--line-strong);
+  transition:background .14s, border-color .14s, color .14s;
+}
+.check svg.i{ width:12px; height:12px; stroke-width:3; }
+.check:active{ transform:scale(.92); }
+.check[aria-checked="true"]{ background:var(--ok); border-color:var(--ok); color:#fff; }
+.arow .main{ flex:1; min-width:0; }
+.arow .ttl{ font-size:14.5px; font-weight:600; display:flex; align-items:center; gap:6px; flex-wrap:wrap; word-break:break-word; }
+.arow.done .ttl{ text-decoration:line-through; color:var(--text-3); }
+.arow .meta{ font-size:11.5px; color:var(--text-3); display:flex; gap:7px; flex-wrap:wrap; margin-top:2px; align-items:center; }
+.cat-pill{ display:inline-flex; align-items:center; gap:4px; padding:0 7px; border-radius:99px; font-size:10.5px; height:18px;
+  background:var(--chip-bg); color:var(--chip-c); font-weight:650; }
+.badge-rep{ font-size:10px; color:var(--text-3); border:1px solid var(--line-strong); border-radius:99px; padding:0 6px; height:17px; display:inline-flex; align-items:center; gap:2px; }
+.empty{ text-align:center; padding:36px 16px; color:var(--text-3); }
+.empty svg.i{ width:42px; height:42px; stroke-width:1.4; opacity:.55; }
+.empty p{ margin-top:8px; font-size:13.5px; line-height:1.7; }
+
+.year{ padding:12px; display:grid; grid-template-columns:repeat(auto-fill,minmax(176px,1fr)); gap:14px; }
+.mini{ border:1px solid var(--line); border-radius:11px; padding:8px; background:var(--surface-2); }
+.mini h3{ font-size:13px; margin:0 0 6px 2px; color:var(--text-2); cursor:pointer; display:flex; justify-content:space-between; }
+.mini h3:hover{ color:var(--accent); }
+.mini .mg{ display:grid; grid-template-columns:repeat(7,1fr); gap:2px; }
+.mini .mg .wd{ font-size:9px; text-align:center; color:var(--text-3); font-weight:700; }
+.mini .mg button{
+  position:relative; aspect-ratio:1; border:0; background:transparent; border-radius:6px; font-size:11px;
+  color:var(--text-2); cursor:pointer; padding:0; display:grid; place-items:center; font-variant-numeric:tabular-nums;
+}
+.mini .mg button:hover{ background:var(--surface-3); }
+.mini .mg button.out{ opacity:.28; }
+.mini .mg button.today{ background:var(--warn); color:#fff; font-weight:700; }
+.mini .mg button.has::after{ content:""; position:absolute; bottom:2px; left:50%; transform:translateX(-50%); width:3px; height:3px; border-radius:50%; background:var(--accent); }
+.mini .mg button.today.has::after{ background:#fff; }
+
+.searchres{ padding:14px; }
+.srline{ display:flex; align-items:center; gap:10px; padding:10px 8px; border-radius:10px; cursor:pointer; }
+.srline:hover{ background:var(--surface-2); }
+.srline .dt{ flex:0 0 76px; font-size:11.5px; color:var(--text-3); font-variant-numeric:tabular-nums; }
+.srline .tt{ flex:1; min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; font-weight:600; }
+mark{ background:color-mix(in srgb, var(--accent) 25%, transparent); color:inherit; border-radius:3px; padding:0 1px; }
+
+/* ============================================================
+   右侧面板 / 当日详情
+   ============================================================ */
+.panel{ background:var(--surface); border:1px solid var(--line); border-radius:var(--radius); box-shadow:var(--shadow-1);
+  display:flex; flex-direction:column; overflow:hidden; }
+.panel-head{ order:0; padding:14px 14px 10px; border-bottom:1px solid var(--line); }
+.panel-head .ph1{ display:flex; align-items:center; gap:10px; }
+.panel-head .big{ font-size:28px; font-weight:800; font-variant-numeric:tabular-nums; line-height:1; letter-spacing:-.6px; }
+.panel-head .wl{ font-size:12px; color:var(--text-3); }
+.panel-head .rel{ margin-left:auto; font-size:11px; color:var(--accent); font-weight:650; background:var(--accent-soft); padding:3px 9px; border-radius:99px; }
+.panel-body{ order:2; padding:6px 8px 10px; overflow:auto; flex:1; min-height:0; -webkit-overflow-scrolling:touch; }
+/* 快速添加放在清单上方，键盘弹出时不被挡住，也不和底部提示条打架 */
+.panel-quick{ order:1; padding:10px; border-bottom:1px solid var(--line); background:var(--surface-2); }
+.quickadd{ display:flex; align-items:center; gap:7px; }
+.quickadd input[type=text]{
+  flex:1; min-width:0; height:42px; padding:0 12px; border-radius:10px; border:1px solid var(--line-strong); background:var(--surface);
+}
+.quickadd input[type=text]:focus{ outline:none; border-color:var(--accent); box-shadow:var(--ring); }
+.pitem{ display:flex; gap:9px; align-items:flex-start; padding:9px 8px; border-radius:10px; transition:background .12s; }
+.pitem:hover{ background:var(--surface-2); }
+.pitem .body{ flex:1; min-width:0; cursor:pointer; }
+.pitem .ttl{ font-size:14.5px; font-weight:600; word-break:break-word; }
+.pitem.done .ttl{ text-decoration:line-through; color:var(--text-3); }
+.pitem .meta{ font-size:11.5px; color:var(--text-3); display:flex; gap:7px; flex-wrap:wrap; margin-top:2px; align-items:center; }
+.pitem .act{ display:flex; gap:2px; opacity:0; transition:opacity .12s; }
+.pitem:hover .act, .pitem:focus-within .act{ opacity:1; }
+@media (hover:none){ .pitem .act{ opacity:1; } }
+.pitem .act .i-btn{ min-width:32px; height:32px; padding:0; }
+.pitem.group-title{ font-size:11.5px; font-weight:700; color:var(--text-3); padding:12px 8px 4px; }
+.pitem.group-title.link{ color:var(--danger); cursor:pointer; }
+
+@media (max-width: 1039px){
+  .panel{
+    position:fixed; z-index:60; left:0; right:0; bottom:0; top:auto;
+    border-radius:20px 20px 0 0; max-height:78dvh; max-height:78vh;
+    transform:translateY(102%); transition:transform .28s cubic-bezier(.32,.72,0,1);
+    box-shadow:var(--shadow-3); padding-bottom:0;
+  }
+  .panel.open{ transform:translateY(0); }
+  .panel .grab{ order:-1; display:block; width:38px; height:5px; border-radius:99px; background:var(--line-strong); margin:8px auto 0; }
+  .panel-head{ padding-top:8px; }
+  .panel-body{ max-height:calc(78vh - 210px - var(--safe-b)); }
+}
+@media (min-width: 1040px){ .panel .grab{ display:none; } .panel-close{ display:none !important; } }
+.scrim{ position:fixed; inset:0; background:rgba(9,14,24,.45); z-index:55; opacity:0; pointer-events:none; transition:opacity .24s; -webkit-backdrop-filter:blur(1px); }
+.scrim.show{ opacity:1; pointer-events:auto; }
+
+/* ============================================================
+   按钮 / 表单
+   ============================================================ */
+.btn{ display:inline-flex; align-items:center; justify-content:center; gap:6px; height:42px; padding:0 16px; border-radius:10px;
+  border:1px solid var(--line-strong); background:var(--surface); font-size:15px; font-weight:600; cursor:pointer;
+  transition:background .14s, border-color .14s, transform .06s; white-space:nowrap; }
+.btn:hover{ background:var(--surface-3); }
+.btn:active{ transform:scale(.98); }
+.btn.primary{ background:var(--accent); border-color:var(--accent); color:var(--accent-ink); }
+.btn.primary:hover{ filter:brightness(1.06); background:var(--accent); }
+.btn.danger{ color:var(--danger); border-color:color-mix(in srgb, var(--danger) 40%, transparent); background:transparent; }
+.btn.danger:hover{ background:var(--danger-soft); }
+.btn.sm{ height:34px; padding:0 12px; font-size:13.5px; }
+.btn.block{ width:100%; }
+.field{ display:flex; flex-direction:column; gap:6px; }
+.field > label{ font-size:12.5px; font-weight:650; color:var(--text-2); }
+.field .hint{ font-size:11.5px; color:var(--text-3); line-height:1.6; }
+input[type=text],input[type=date],select,textarea{
+  height:42px; padding:0 12px; border-radius:10px; border:1px solid var(--line-strong); background:var(--surface); width:100%;
+  -webkit-appearance:none; appearance:none;
+}
+select{ background-image:none; padding-right:12px; }
+textarea{ height:auto; min-height:70px; padding:10px 12px; resize:vertical; line-height:1.55; }
+input:focus,select:focus,textarea:focus{ outline:none; border-color:var(--accent); box-shadow:var(--ring); }
+input[type=date]{ font-variant-numeric:tabular-nums; }
+.row{ display:flex; gap:10px; }
+.row > *{ flex:1; min-width:0; }
+.switch{ display:inline-flex; align-items:center; gap:8px; cursor:pointer; font-size:14px; user-select:none; -webkit-user-select:none; }
+.switch input{ appearance:none; -webkit-appearance:none; width:40px; height:23px; border-radius:99px; background:var(--line-strong); position:relative; cursor:pointer; transition:background .18s; margin:0; flex:0 0 auto; }
+.switch input::after{ content:""; position:absolute; top:3px; left:3px; width:17px; height:17px; border-radius:50%; background:#fff; transition:transform .18s; box-shadow:0 1px 2px rgba(0,0,0,.3); }
+.switch input:checked{ background:var(--accent); }
+.switch input:checked::after{ transform:translateX(17px); }
+
+/* ============================================================
+   对话框（手机=底部抽屉，桌面=居中）
+   ============================================================ */
+dialog{ border:0; padding:0; background:transparent; max-width:min(560px, calc(100vw - 24px)); width:100%; max-height:calc(100dvh - 32px); }
+dialog::backdrop{ background:rgba(9,14,24,.5); -webkit-backdrop-filter:blur(2px); backdrop-filter:blur(2px); }
+.sheet{ background:var(--surface); border-radius:18px; box-shadow:var(--shadow-3); display:flex; flex-direction:column;
+  max-height:calc(100dvh - 32px); max-height:calc(100vh - 32px); overflow:hidden; border:1px solid var(--line); }
+.sheet-head{ display:flex; align-items:center; gap:10px; padding:14px 16px 10px; border-bottom:1px solid var(--line); }
+.sheet-head h2{ font-size:16px; font-weight:750; flex:1; }
+.sheet-body{ padding:14px 16px 10px; overflow:auto; display:flex; flex-direction:column; gap:13px; -webkit-overflow-scrolling:touch; }
+.sheet-foot{ display:flex; gap:8px; align-items:center; padding:12px 16px calc(12px + var(--safe-b)); border-top:1px solid var(--line); background:var(--surface-2); }
+.sheet-foot .spacer{ flex:1; }
+@media (max-width: 560px){
+  dialog{ max-width:100vw; width:100%; max-height:94dvh; max-height:94vh; margin:auto 0 0; }
+  dialog[open]{ animation:sheetup .26s cubic-bezier(.32,.72,0,1); }
+  .sheet{ border-radius:20px 20px 0 0; max-height:94vh; }
+  .sheet-body{ padding-bottom:12px; }
+}
+@keyframes sheetup{ from{ transform:translateY(40px); opacity:.6; } to{ transform:none; opacity:1; } }
+.catgrid{ display:flex; gap:8px; flex-wrap:wrap; }
+.catopt{ position:relative; cursor:pointer; }
+.catopt input{ position:absolute; opacity:0; pointer-events:none; }
+.catopt span{ display:inline-flex; align-items:center; gap:6px; height:34px; padding:0 12px; border-radius:99px; border:1.5px solid var(--line-strong);
+  font-size:13px; font-weight:600; color:var(--text-2); background:var(--surface); transition:all .14s; }
+.catopt span i{ width:8px; height:8px; border-radius:50%; background:var(--c); display:block; }
+.catopt input:checked + span{ border-color:var(--c); background:var(--soft); color:var(--text); box-shadow:0 0 0 1px var(--c) inset; }
+.pri{ display:flex; gap:6px; }
+.pri input{ position:absolute; opacity:0; pointer-events:none; }
+.pri label{ flex:1; text-align:center; font-size:13px; font-weight:600; padding:9px 0; border-radius:9px; border:1.5px solid var(--line-strong); cursor:pointer; color:var(--text-2); transition:all .14s; }
+.pri input:checked + label{ border-color:var(--accent); background:var(--accent-soft); color:var(--accent); }
+.dlg-list{ display:flex; flex-direction:column; gap:6px; }
+.setrow{ display:flex; align-items:center; gap:12px; padding:12px 0; border-bottom:1px solid var(--line); }
+.setrow:last-child{ border-bottom:0; }
+.setrow .txt{ flex:1; min-width:0; }
+.setrow .txt b{ display:block; font-size:14px; font-weight:650; }
+.setrow .txt small{ font-size:11.5px; color:var(--text-3); display:block; margin-top:1px; line-height:1.5; }
+.kbd{ display:inline-block; min-width:20px; text-align:center; padding:1px 5px; border-radius:5px; border:1px solid var(--line-strong);
+  background:var(--surface-2); font-size:11px; font-family:ui-monospace,Consolas,monospace; color:var(--text-2); }
+.qrbox{ display:flex; gap:14px; align-items:center; padding:12px; border-radius:12px; background:var(--surface-2); border:1px solid var(--line); }
+.qrbox img{ width:136px; height:136px; border-radius:8px; background:#fff; flex:0 0 auto; }
+.qrbox .url{ font-family:ui-monospace,Consolas,monospace; font-size:12.5px; word-break:break-all; color:var(--accent); font-weight:600; }
+
+/* ============================================================
+   浮动按钮 / 提示 / 加载
+   ============================================================ */
+.fab{
+  position:fixed; right:calc(16px + var(--safe-r)); bottom:calc(18px + var(--safe-b)); z-index:45;
+  width:58px; height:58px; border-radius:50%; border:0; background:var(--accent); color:var(--accent-ink);
+  box-shadow:0 8px 22px -4px rgba(37,99,235,.5); cursor:pointer; display:none; align-items:center; justify-content:center;
+  transition:transform .15s;
+}
+.fab:active{ transform:scale(.92); }
+.fab svg.i{ width:27px; height:27px; stroke-width:2.4; }
+@media (max-width: 1039px){ .fab{ display:flex; } }
+@media (min-width: 1040px){ .desk-add{ display:inline-flex; } }
+@media (max-width: 1039px){ .desk-add{ display:none; } }
+
+.toasts{ position:fixed; left:50%; bottom:calc(26px + var(--safe-b)); transform:translateX(-50%); z-index:200;
+  display:flex; flex-direction:column; gap:8px; align-items:center; pointer-events:none; width:max-content; max-width:calc(100vw - 24px); }
+/* 底部清单打开时，提示条落在清单上沿的上方（由 JS 写入 --panel-h） */
+@media (max-width: 1039px){
+  body.panel-open .toasts{ bottom:calc(var(--panel-h, 320px) + 14px); }
+}
+.toast{ background:#111a2b; color:#fff; padding:10px 16px; border-radius:99px; font-size:13.5px; box-shadow:var(--shadow-2);
+  display:flex; align-items:center; gap:14px; pointer-events:auto; animation:tin .2s ease; max-width:100%; }
+.toast span{ overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+.toast button{ background:transparent; border:0; color:#8ab4ff; font-weight:700; cursor:pointer; padding:0; font-size:13.5px; flex:0 0 auto; }
+:root[data-theme="dark"] .toast{ background:#e9eef6; color:#111a2b; }
+:root[data-theme="dark"] .toast button{ color:var(--accent); }
+@keyframes tin{ from{ opacity:0; transform:translateY(8px); } to{ opacity:1; transform:none; } }
+
+.loading{ position:fixed; inset:0; display:grid; place-items:center; background:var(--bg); z-index:300; transition:opacity .25s; }
+.loading .lg{ display:flex; flex-direction:column; align-items:center; gap:12px; color:var(--text-3); font-size:12.5px; }
+.loading img{ width:64px; height:64px; border-radius:16px; box-shadow:var(--shadow-2); }
+.loading.hide{ opacity:0; pointer-events:none; }
+
+.offline-bar{ position:fixed; left:0; right:0; bottom:0; z-index:44; background:var(--warn); color:#fff; font-size:12px;
+  text-align:center; padding:5px; padding-bottom:calc(5px + var(--safe-b)); }
+@media (min-width:1040px){ .offline-bar{ left:auto; right:14px; bottom:14px; border-radius:8px; padding:5px 12px; } }
+
+/* 打印：只留月历，方便贴墙上 */
+@media print{
+  :root{ --bg:#fff; --surface:#fff; --surface-2:#fff; --surface-3:#fff; --line:#bbb; --text:#000; --text-2:#333; --text-3:#666; }
+  .topbar,.toolbar,.fab,.panel,.toasts,.offline-bar,.scrim,.loading,#view-week,#view-agenda,#view-year,#view-search{ display:none !important; }
+  .app{ display:block; padding:0; }
+  .stage{ padding:0; }
+  .card{ border:0; box-shadow:none; }
+  .month-grid,.month-head{ gap:2px; }
+  .mcell{ min-height:auto; height:0; padding-bottom:15%; border:1px solid #ddd; border-radius:0; break-inside:avoid; }
+  .mcell .chips{ display:none; }
+  body{ font-size:11px; }
+  @page{ size:landscape; margin:10mm; }
+}
+</style>
+</head>
+<body>
+
+<!-- ============ SVG 图标 ============ -->
+<svg width="0" height="0" aria-hidden="true" focusable="false" style="position:absolute">
+  <defs>
+    <symbol id="i-cal" viewBox="0 0 24 24"><rect x="3" y="5" width="18" height="16" rx="3"/><path d="M8 3v4M16 3v4M3 10h18"/></symbol>
+    <symbol id="i-left" viewBox="0 0 24 24"><path d="M15 5l-7 7 7 7"/></symbol>
+    <symbol id="i-right" viewBox="0 0 24 24"><path d="M9 5l7 7-7 7"/></symbol>
+    <symbol id="i-plus" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></symbol>
+    <symbol id="i-check" viewBox="0 0 24 24"><path d="M4 12.5l5 5L20 6.5"/></symbol>
+    <symbol id="i-repeat" viewBox="0 0 24 24"><path d="M17 2l4 4-4 4"/><path d="M3 11V9a4 4 0 014-4h14"/><path d="M7 22l-4-4 4-4"/><path d="M21 13v2a4 4 0 01-4 4H3"/></symbol>
+    <symbol id="i-trash" viewBox="0 0 24 24"><path d="M3 6h18M8 6V4h8v2M19 6l-1 14H6L5 6"/><path d="M10 11v5M14 11v5"/></symbol>
+    <symbol id="i-x" viewBox="0 0 24 24"><path d="M18 6L6 18M6 6l12 12"/></symbol>
+    <symbol id="i-sun" viewBox="0 0 24 24"><circle cx="12" cy="12" r="4.5"/><path d="M12 2v2M12 20v2M2 12h2M20 12h2M5 5l1.5 1.5M17.5 17.5L19 19M19 5l-1.5 1.5M6.5 17.5L5 19"/></symbol>
+    <symbol id="i-moon" viewBox="0 0 24 24"><path d="M21 12.8A8.5 8.5 0 1111.2 3a6.6 6.6 0 009.8 9.8z"/></symbol>
+    <symbol id="i-gear" viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 00.3 1.9l.1.1a2 2 0 11-2.8 2.8l-.1-.1a1.7 1.7 0 00-1.9-.3 1.7 1.7 0 00-1 1.5V21a2 2 0 11-4 0v-.1a1.7 1.7 0 00-1.1-1.5 1.7 1.7 0 00-1.9.3l-.1.1a2 2 0 11-2.8-2.8l.1-.1a1.7 1.7 0 00.3-1.9 1.7 1.7 0 00-1.5-1H3a2 2 0 110-4h.1a1.7 1.7 0 001.5-1.1 1.7 1.7 0 00-.3-1.9l-.1-.1a2 2 0 112.8-2.8l.1.1a1.7 1.7 0 001.9.3H9a1.7 1.7 0 001-1.5V3a2 2 0 114 0v.1a1.7 1.7 0 001 1.5 1.7 1.7 0 001.9-.3l.1-.1a2 2 0 112.8 2.8l-.1.1a1.7 1.7 0 00-.3 1.9V9a1.7 1.7 0 001.5 1H21a2 2 0 110 4h-.1a1.7 1.7 0 00-1.5 1z"/></symbol>
+    <symbol id="i-search" viewBox="0 0 24 24"><circle cx="11" cy="11" r="7"/><path d="M20 20l-3.5-3.5"/></symbol>
+    <symbol id="i-download" viewBox="0 0 24 24"><path d="M12 3v12M7 11l5 5 5-5"/><path d="M4 21h16"/></symbol>
+    <symbol id="i-upload" viewBox="0 0 24 24"><path d="M12 16V4M7 8l5-5 5 5"/><path d="M4 21h16"/></symbol>
+    <symbol id="i-sync" viewBox="0 0 24 24"><path d="M21 12a9 9 0 01-15.5 6.2M3 12A9 9 0 0118.5 5.8"/><path d="M21 4v5h-5M3 20v-5h5"/></symbol>
+    <symbol id="i-inbox" viewBox="0 0 24 24"><path d="M4 13h4l2 3h4l2-3h4"/><path d="M5.5 5h13l2.5 8v6H3v-6z"/></symbol>
+    <symbol id="i-note" viewBox="0 0 24 24"><path d="M4 4h16v12l-4 4H4z"/><path d="M16 20v-4h4"/></symbol>
+    <symbol id="i-flag" viewBox="0 0 24 24"><path d="M4 22V3h12l-1.5 4L16 11H4"/></symbol>
+  </defs>
+</svg>
+
+<!-- ============ 顶栏 ============ -->
+<header class="topbar">
+  <div class="brand">
+    <img class="brand-mark" src="/icons/icon-192.png" alt="" width="31" height="31">
+    <div class="brand-text"><b>日程</b><span id="brandSub">我的待办</span></div>
+  </div>
+  <div class="spacer"></div>
+  <nav class="viewtabs" role="tablist" aria-label="视图切换">
+    <button role="tab" data-view="month" aria-selected="true" title="月视图（M）">月</button>
+    <button role="tab" data-view="week" aria-selected="false" title="本周（W）">周</button>
+    <button role="tab" data-view="agenda" aria-selected="false" title="全部日程（A）">日程</button>
+    <button role="tab" data-view="year" aria-selected="false" title="全年（Y）">年</button>
+  </nav>
+  <button class="i-btn solid desk-add" id="btnAdd" title="新建（N）" aria-label="新建任务">
+    <svg class="i"><use href="#i-plus"/></svg><span style="font-size:13.5px;font-weight:650">新建</span>
+  </button>
+  <button class="i-btn" id="btnSync" title="同步状态" aria-label="同步状态">
+    <span class="sync-dot" id="syncDot"></span><span class="sync-label" id="syncLabel">本地</span>
+  </button>
+  <button class="i-btn" id="btnTheme" title="深色 / 浅色" aria-label="切换主题">
+    <svg class="i"><use href="#i-moon" id="themeIcon"/></svg>
+  </button>
+  <button class="i-btn" id="btnSettings" title="设置" aria-label="设置">
+    <svg class="i"><use href="#i-gear"/></svg>
+  </button>
+</header>
+
+<!-- ============ 工具栏 ============ -->
+<div class="toolbar">
+  <div class="period"><h1 id="periodTitle">—</h1><span class="sub" id="periodSub"></span></div>
+  <div class="navgroup">
+    <button class="i-btn" id="btnPrev" title="上一页（←）" aria-label="上一页"><svg class="i"><use href="#i-left"/></svg></button>
+    <button class="i-btn today-btn" id="btnToday" title="回到今天（T）">今天</button>
+    <button class="i-btn" id="btnNext" title="下一页（→）" aria-label="下一页"><svg class="i"><use href="#i-right"/></svg></button>
+  </div>
+  <div class="spacer"></div>
+  <div class="searchwrap">
+    <svg class="i"><use href="#i-search"/></svg>
+    <input type="search" id="search" placeholder="搜索…" autocomplete="off" aria-label="搜索任务">
+  </div>
+</div>
+
+<div class="app">
+  <main class="stage" id="stage">
+    <section class="card view month" id="view-month" aria-label="月视图">
+      <div class="month-head" id="monthHead"></div>
+      <div class="month-grid" id="monthGrid" role="grid"></div>
+    </section>
+    <section class="card view weeklist" id="view-week" aria-label="本周清单" hidden></section>
+    <section class="card view agenda" id="view-agenda" aria-label="全部日程" hidden></section>
+    <section class="card view year" id="view-year" aria-label="全年" hidden></section>
+    <section class="card view searchres" id="view-search" aria-label="搜索结果" hidden></section>
+  </main>
+
+  <aside class="panel" id="panel" aria-label="当日详情">
+    <div class="grab" id="panelGrab" aria-hidden="true"></div>
+    <div class="panel-head">
+      <div class="ph1">
+        <span class="big" id="panelDay">1</span>
+        <div style="display:flex;flex-direction:column;min-width:0">
+          <span class="wl" id="panelWeek">星期一</span>
+          <span class="wl" id="panelMonth">2026年1月</span>
+        </div>
+        <span class="rel" id="panelRel" hidden></span>
+        <button class="i-btn panel-close" id="panelClose" aria-label="关闭" title="关闭"><svg class="i"><use href="#i-x"/></svg></button>
+      </div>
+    </div>
+    <div class="panel-body" id="panelBody"></div>
+    <div class="panel-quick">
+      <form class="quickadd" id="quickAdd" autocomplete="off">
+        <input type="text" id="quickText" placeholder="在这天加一件事…" maxlength="200" aria-label="任务标题" enterkeyhint="done">
+        <button class="i-btn solid" type="submit" title="添加（回车）" aria-label="添加"><svg class="i"><use href="#i-plus"/></svg></button>
+      </form>
+    </div>
+  </aside>
+</div>
+
+<button class="fab" id="fab" aria-label="新建任务" title="新建任务"><svg class="i"><use href="#i-plus"/></svg></button>
+<div class="scrim" id="scrim"></div>
+<div class="toasts" id="toasts" aria-live="polite"></div>
+
+<!-- ============ 任务编辑 ============ -->
+<dialog id="taskDlg" aria-label="任务详情">
+  <form class="sheet" id="taskForm" method="dialog">
+    <div class="sheet-head">
+      <h2 id="taskDlgTitle">新建</h2>
+      <button type="button" class="i-btn" id="taskClose" aria-label="关闭"><svg class="i"><use href="#i-x"/></svg></button>
+    </div>
+    <div class="sheet-body">
+      <input type="hidden" id="fId">
+      <div class="field">
+        <label for="fTitle">做什么</label>
+        <input type="text" id="fTitle" maxlength="200" placeholder="例如：给导师发周报" required autocomplete="off" enterkeyhint="next">
+      </div>
+      <div class="field">
+        <label for="fDate">哪一天</label>
+        <input type="date" id="fDate" required>
+      </div>
+      <div class="field">
+        <label>分类</label>
+        <div class="catgrid" id="fCat"></div>
+      </div>
+      <div class="field">
+        <label>重要性</label>
+        <div class="pri" id="fPri">
+          <input type="radio" name="pri" id="pri0" value="0"><label for="pri0">低</label>
+          <input type="radio" name="pri" id="pri1" value="1" checked><label for="pri1">普通</label>
+          <input type="radio" name="pri" id="pri2" value="2"><label for="pri2">重要</label>
+          <input type="radio" name="pri" id="pri3" value="3"><label for="pri3">紧要</label>
+        </div>
+      </div>
+      <div class="field">
+        <label for="fRepFreq">重复</label>
+        <div class="row">
+          <select id="fRepFreq" aria-label="重复频率">
+            <option value="none">不重复</option>
+            <option value="daily">每天</option>
+            <option value="weekly">每周</option>
+            <option value="monthly">每月</option>
+            <option value="yearly">每年</option>
+          </select>
+          <input type="number" id="fRepInt" min="1" max="365" value="1" inputmode="numeric" aria-label="间隔" hidden style="max-width:96px">
+        </div>
+        <div class="row" id="repUntilWrap" hidden>
+          <div class="field">
+            <label for="fRepUntil">重复到哪天为止（可留空 = 一直重复）</label>
+            <input type="date" id="fRepUntil">
+          </div>
+        </div>
+        <span class="hint" id="repHint"></span>
+      </div>
+      <div class="field">
+        <label for="fNote">备注</label>
+        <textarea id="fNote" maxlength="5000" placeholder="补充说明（可留空）"></textarea>
+      </div>
+    </div>
+    <div class="sheet-foot">
+      <button type="button" class="btn danger" id="taskDelete" hidden><svg class="i"><use href="#i-trash"/></svg>删除</button>
+      <div class="spacer"></div>
+      <button type="button" class="btn" id="taskCancel">取消</button>
+      <button type="submit" class="btn primary" id="taskSave">保存</button>
+    </div>
+  </form>
+</dialog>
+
+<!-- ============ 设置 ============ -->
+<dialog id="setDlg" aria-label="设置">
+  <div class="sheet">
+    <div class="sheet-head">
+      <h2>设置</h2>
+      <button type="button" class="i-btn" id="setClose" aria-label="关闭"><svg class="i"><use href="#i-x"/></svg></button>
+    </div>
+    <div class="sheet-body" style="gap:0">
+      <div class="setrow" id="cloudBlock">
+        <div class="txt"><b>云端同步</b><small id="cloudState">未开启</small></div>
+        <button class="btn sm" id="cloudBtn">开启</button>
+      </div>
+      <div class="setrow" id="syncBlock">
+        <div class="txt"><b>电脑端同步</b><small id="setSyncState">检查中…</small></div>
+        <button class="btn sm" id="setSyncBtn">连接</button>
+      </div>
+      <div class="field" id="syncField" style="padding:0 0 12px">
+        <input type="text" id="setSyncUrl" placeholder="http://192.168.1.8:8787" autocomplete="off" spellcheck="false" inputmode="url">
+        <span class="hint">电脑上的服务地址。手机与电脑连同一个 Wi-Fi 时会自动同步；留空则只存在本机。</span>
+      </div>
+      <div class="setrow" style="flex-direction:column;align-items:stretch;gap:10px">
+        <div class="txt"><b>在 iPhone 上打开</b><small>扫码打开 → 分享 → 添加到主屏幕，以后点图标即用</small></div>
+        <div class="qrbox">
+          <img id="qrImg" alt="手机访问二维码" width="136" height="136">
+          <div style="min-width:0">
+            <div class="url" id="qrUrl">—</div>
+            <div id="qrAlt"></div>
+            <div class="hint" id="qrHint" style="margin-top:6px"></div>
+          </div>
+        </div>
+      </div>
+      <div class="setrow">
+        <div class="txt"><b>备份 / 导出</b><small>把全部任务存成一个 JSON 文件</small></div>
+        <button class="btn sm" id="setExport"><svg class="i"><use href="#i-download"/></svg>导出</button>
+      </div>
+      <div class="setrow">
+        <div class="txt"><b>导入备份</b><small>从 JSON 恢复或合并到现有任务</small></div>
+        <button class="btn sm" id="setImport"><svg class="i"><use href="#i-upload"/></svg>选择文件</button>
+        <input type="file" id="importFile" accept=".json,application/json" hidden>
+      </div>
+      <div class="setrow">
+        <div class="txt"><b>分类</b><small>改名、增删；删掉后任务回到「其他」</small></div>
+        <button class="btn sm" id="setCats">管理</button>
+      </div>
+      <div class="setrow" style="flex-direction:column;align-items:stretch;gap:6px">
+        <div class="txt"><b>键盘快捷键</b></div>
+        <div class="hint" style="line-height:2">
+          <span class="kbd">N</span> 新建 · <span class="kbd">T</span> 今天 · <span class="kbd">←</span><span class="kbd">→</span> 翻页 ·
+          <span class="kbd">M</span><span class="kbd">W</span><span class="kbd">A</span><span class="kbd">Y</span> 切视图 · <span class="kbd">/</span> 搜索 · <span class="kbd">Esc</span> 关闭
+        </div>
+      </div>
+      <div class="setrow">
+        <div class="txt"><b>清空本机数据</b><small>只清这台设备上的数据，服务器上的不受影响</small></div>
+        <button class="btn sm danger" id="setReset">清空</button>
+      </div>
+    </div>
+    <div class="sheet-foot">
+      <span class="hint" id="aboutVer">日程 v1.0</span>
+      <div class="spacer"></div>
+      <button type="button" class="btn" id="setDone">完成</button>
+    </div>
+  </div>
+</dialog>
+
+<!-- ============ 云端同步 ============ -->
+<dialog id="cloudDlg" aria-label="云端同步">
+  <div class="sheet">
+    <div class="sheet-head">
+      <h2>云端同步</h2>
+      <button type="button" class="i-btn" id="cloudClose" aria-label="关闭"><svg class="i"><use href="#i-x"/></svg></button>
+    </div>
+    <div class="sheet-body">
+      <div class="hint" style="margin-bottom:2px">
+        填你在 Supabase 建的项目信息。两台设备填同一份、登录同一个账号，数据就会自动对齐。
+      </div>
+      <div class="field">
+        <label for="cloudUrl">项目地址</label>
+        <input type="text" id="cloudUrl" placeholder="https://abcdefghij.supabase.co" autocomplete="off" spellcheck="false" inputmode="url">
+      </div>
+      <div class="field">
+        <label for="cloudKey">公钥（anon / publishable key）</label>
+        <input type="text" id="cloudKey" placeholder="eyJhbGciOiJIUzI1NiIs..." autocomplete="off" spellcheck="false">
+      </div>
+      <div class="field">
+        <label for="cloudEmail">邮箱</label>
+        <input type="email" id="cloudEmail" placeholder="you@example.com" autocomplete="username" spellcheck="false">
+      </div>
+      <div class="field">
+        <label for="cloudPwd">密码</label>
+        <input type="password" id="cloudPwd" placeholder="至少 6 位" autocomplete="current-password">
+      </div>
+      <div class="row" style="gap:8px">
+        <button class="btn" id="cloudSignUp" style="flex:1">注册新账号</button>
+        <button class="btn primary" id="cloudSignIn" style="flex:1">登录并同步</button>
+      </div>
+      <div class="hint" id="cloudMsg" style="min-height:20px;margin-top:8px"></div>
+      <div class="row" style="gap:8px;margin-top:4px">
+        <button class="btn sm" id="cloudOut" style="flex:1">退出登录</button>
+        <button class="btn sm danger" id="cloudClear" style="flex:1">清除云端配置</button>
+      </div>
+      <div class="hint" style="margin-top:10px;line-height:1.8">
+        详细步骤见电脑上的 <b>上云设置.md</b>。<br>
+        公钥可以公开，密码不会发给除 Supabase 以外的任何地方。
+      </div>
+    </div>
+    <div class="sheet-foot">
+      <div class="spacer"></div>
+      <button class="btn" id="cloudDone">完成</button>
+    </div>
+  </div>
+</dialog>
+
+<!-- ============ 分类管理 ============ -->
+<dialog id="catDlg" aria-label="分类管理">
+  <div class="sheet">
+    <div class="sheet-head"><h2>分类</h2>
+      <button type="button" class="i-btn" id="catClose" aria-label="关闭"><svg class="i"><use href="#i-x"/></svg></button></div>
+    <div class="sheet-body">
+      <div id="catList" class="dlg-list"></div>
+      <div class="row" style="margin-top:6px">
+        <input type="text" id="catNewName" placeholder="新分类名称" maxlength="12">
+        <button class="btn" id="catAdd" style="flex:0 0 auto">添加</button>
+      </div>
+    </div>
+    <div class="sheet-foot"><div class="spacer"></div><button class="btn primary" id="catDone">完成</button></div>
+  </div>
+</dialog>
+
+<div class="loading" id="loading"><div class="lg"><img src="/icons/icon-192.png" alt=""><span>正在打开…</span></div></div>
+
+<script src="/config.js"></script>
+<script src="/sb.js"></script>
+<script src="/qr.js"></script>
+<script src="/app.js"></script>
+</body>
+</html>

@@ -1,0 +1,1911 @@
+/* ==================================================================
+   日程 · 单文件应用脚本（纯日期任务 + 循环重复）
+   顺序：工具 → 数据 → 重复规则 → 状态 → 渲染 → 交互 → 编辑器 → 同步 → 启动
+   ================================================================== */
+
+/* ---------------------------------------------------------------
+   0. 工具
+   --------------------------------------------------------------- */
+const $ = (sel, root = document) => root.querySelector(sel);
+const $$ = (sel, root = document) => Array.from(root.querySelectorAll(sel));
+const el = (tag, cls, text) => {
+  const n = document.createElement(tag);
+  if (cls) n.className = cls;
+  if (text != null) n.textContent = text;
+  return n;
+};
+const ico = (id, cls) => `<svg class="i ${cls || ''}" aria-hidden="true"><use href="#i-${id}"/></svg>`;
+const pad = (n) => String(n).padStart(2, '0');
+const WEEK_CN = ['日', '一', '二', '三', '四', '五', '六'];
+const WEEK_FULL = ['星期日', '星期一', '星期二', '星期三', '星期四', '星期五', '星期六'];
+const uid = () => (window.crypto && crypto.randomUUID ? crypto.randomUUID()
+  : 'id-' + Date.now().toString(36) + '-' + Math.random().toString(36).slice(2, 10));
+
+const iso = (d) => `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
+const parseISO = (s) => {
+  const [y, m, d] = String(s || '').split('-').map(Number);
+  return new Date(y || 1970, (m || 1) - 1, d || 1);
+};
+const todayISO = () => iso(new Date());
+const addDays = (d, n) => { const x = new Date(d); x.setDate(x.getDate() + n); return x; };
+const daysBetween = (a, b) => Math.round((parseISO(b) - parseISO(a)) / 864e5);
+const startOfWeek = (d) => {
+  const x = new Date(d); x.setHours(0, 0, 0, 0);
+  const wd = x.getDay();
+  return addDays(x, -(wd === 0 ? 6 : wd - 1)); // 周一为一周开始
+};
+const clamp = (v, lo, hi) => Math.min(hi, Math.max(lo, v));
+const esc = (s) => String(s == null ? '' : s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+const relLabel = (dateISO) => {
+  const diff = daysBetween(todayISO(), dateISO);
+  if (diff === 0) return '今天';
+  if (diff === 1) return '明天';
+  if (diff === 2) return '后天';
+  if (diff === -1) return '昨天';
+  if (diff === -2) return '前天';
+  if (diff > 0 && diff < 7) return `${diff} 天后`;
+  if (diff < 0 && diff > -7) return `${-diff} 天前`;
+  return '';
+};
+const debounce = (fn, ms) => { let t; return (...a) => { clearTimeout(t); t = setTimeout(() => fn(...a), ms); }; };
+
+function toast(msg, actionLabel, onAction, ms) {
+  const box = $('#toasts');
+  // 最多同时留 3 条，多了把最早的挤掉，免得手机上一串挡住日历
+  while (box.children.length >= 3) box.firstElementChild.remove();
+  const t = el('div', 'toast');
+  t.appendChild(el('span', '', msg));
+  if (actionLabel) {
+    const b = el('button', '', actionLabel);
+    b.type = 'button';
+    b.onclick = () => { t.remove(); onAction && onAction(); };
+    t.appendChild(b);
+  }
+  box.appendChild(t);
+  setTimeout(() => {
+    t.style.opacity = '0'; t.style.transition = 'opacity .2s';
+    setTimeout(() => t.remove(), 220);
+  }, ms || (actionLabel ? 5200 : 2200));
+}
+
+/* ---------------------------------------------------------------
+   1. 数据
+   --------------------------------------------------------------- */
+const LS_DATA = 'cal.v2.data';
+const LS_SET = 'cal.v2.settings';
+
+const DEFAULT_CATEGORIES = [
+  { id: 'work', name: '工作', color: '#2563eb' },
+  { id: 'study', name: '学习', color: '#7c3aed' },
+  { id: 'life', name: '生活', color: '#0d9488' },
+  { id: 'social', name: '社交', color: '#ea580c' },
+  { id: 'default', name: '其他', color: '#64748b' }
+];
+
+const store = {
+  tasks: [],
+  categories: DEFAULT_CATEGORIES.slice(),
+  settings: {
+    view: 'month', theme: 'auto', showDone: false,
+    syncUrl: '', serverId: '', lastSync: '', profileAt: '', knownIds: [],
+    cloudUrl: '', cloudKey: '', cloudEmail: ''
+  },
+
+  load() {
+    try {
+      const raw = localStorage.getItem(LS_DATA);
+      if (raw) {
+        const d = JSON.parse(raw);
+        if (Array.isArray(d.tasks)) this.tasks = d.tasks.filter((t) => t && t.id && !t.deleted);
+        if (Array.isArray(d.categories) && d.categories.length) {
+          this.categories = d.categories.map((c) => ({ id: c.id, name: c.name, color: c.color || '#64748b' }));
+        }
+      }
+      const s = localStorage.getItem(LS_SET);
+      if (s) Object.assign(this.settings, JSON.parse(s));
+    } catch (err) { console.warn('读取本地数据失败', err); }
+  },
+  save() {
+    try {
+      localStorage.setItem(LS_DATA, JSON.stringify({ tasks: this.tasks, categories: this.categories, savedAt: new Date().toISOString() }));
+    } catch (err) {
+      toast('本机存储写入失败，可能是空间已满');
+      console.warn(err);
+    }
+  },
+  saveSettings() {
+    try { localStorage.setItem(LS_SET, JSON.stringify(this.settings)); } catch (_) {}
+  },
+  get(id) { return this.tasks.find((t) => t.id === id); },
+  cat(id) { return this.categories.find((c) => c.id === id) || this.categories[this.categories.length - 1]; },
+  upsert(task) {
+    task.updatedAt = new Date().toISOString();
+    const i = this.tasks.findIndex((t) => t.id === task.id);
+    if (i >= 0) this.tasks[i] = task; else this.tasks.push(task);
+    this.save();
+    if (sync && sync.rememberIds) sync.rememberIds();
+    return task;
+  },
+  remove(id) {
+    const i = this.tasks.findIndex((t) => t.id === id);
+    if (i >= 0) {
+      this.tasks.splice(i, 1);
+      this.save();
+      if (sync && sync.rememberIds) sync.rememberIds();
+      return true;
+    }
+    return false;
+  },
+  exportAll() {
+    return { app: '日程', version: 2, exportedAt: new Date().toISOString(), categories: this.categories, tasks: this.tasks };
+  },
+  importAll(data) {
+    const incoming = Array.isArray(data) ? data : (data && data.tasks) || [];
+    if (!Array.isArray(incoming)) throw new Error('文件里没有任务列表');
+    if (Array.isArray(data.categories) && data.categories.length) {
+      const byId = new Map(this.categories.map((c) => [c.id, c]));
+      for (const c of data.categories) if (c && c.id) byId.set(c.id, { id: c.id, name: c.name || '未命名', color: c.color || '#64748b' });
+      this.categories = Array.from(byId.values());
+    }
+    let added = 0, updated = 0;
+    const map = new Map(this.tasks.map((t) => [t.id, t]));
+    for (const raw of incoming) {
+      if (!raw || !raw.id || !raw.title) continue;
+      const cur = map.get(raw.id);
+      const next = sanitize(raw);
+      if (!cur) { map.set(next.id, next); added++; }
+      else if (String(next.updatedAt) > String(cur.updatedAt)) { map.set(next.id, next); updated++; }
+    }
+    this.tasks = Array.from(map.values());
+    this.save();
+    return { added, updated };
+  }
+};
+
+function sanitize(t) {
+  const repeat = t.repeat && t.repeat.freq && t.repeat.freq !== 'none'
+    ? {
+        freq: ['daily', 'weekly', 'monthly', 'yearly'].includes(t.repeat.freq) ? t.repeat.freq : 'none',
+        interval: clamp(Number(t.repeat.interval) || 1, 1, 365),
+        until: /^\d{4}-\d{2}-\d{2}$/.test(t.repeat.until || '') ? t.repeat.until : ''
+      }
+    : { freq: 'none', interval: 1, until: '' };
+  return {
+    id: t.id || uid(),
+    title: String(t.title || '未命名').slice(0, 200),
+    notes: String(t.notes || '').slice(0, 5000),
+    date: /^\d{4}-\d{2}-\d{2}$/.test(t.date || '') ? t.date : todayISO(),
+    category: t.category || 'default',
+    priority: clamp(Number(t.priority) || 0, 0, 3),
+    done: !!t.done,
+    doneAt: t.doneAt || '',
+    repeat,
+    completedDates: Array.isArray(t.completedDates) ? t.completedDates.filter((d) => /^\d{4}-\d{2}-\d{2}$/.test(d)).slice(-500) : [],
+    createdAt: t.createdAt || new Date().toISOString(),
+    updatedAt: t.updatedAt || new Date().toISOString()
+  };
+}
+
+/* ---------------------------------------------------------------
+   2. 循环规则
+   --------------------------------------------------------------- */
+const REPEAT_LABEL = { none: '不重复', daily: '每天', weekly: '每周', monthly: '每月', yearly: '每年' };
+const REPEAT_UNIT = { daily: '天', weekly: '周', monthly: '个月', yearly: '年' };
+
+function repeatText(task) {
+  const r = task.repeat;
+  if (!r || r.freq === 'none') return '';
+  const base = r.interval > 1 ? `每 ${r.interval} ${REPEAT_UNIT[r.freq]}` : REPEAT_LABEL[r.freq];
+  return r.until ? `${base}，到 ${r.until} 为止` : base;
+}
+function repeatShort(task) {
+  const r = task.repeat;
+  if (!r || r.freq === 'none') return '';
+  return r.interval > 1 ? `每${r.interval}${REPEAT_UNIT[r.freq]}` : REPEAT_LABEL[r.freq];
+}
+const isRepeating = (task) => !!(task.repeat && task.repeat.freq !== 'none');
+
+/** 这条任务在 dateISO 这天是否发生 */
+function occursOn(task, dateISO) {
+  const r = task.repeat || { freq: 'none', interval: 1 };
+  if (!r.freq || r.freq === 'none') return task.date === dateISO;
+  if (dateISO < task.date) return false;
+  if (r.until && dateISO > r.until) return false;
+  const n = Math.max(1, Number(r.interval) || 1);
+  const d0 = parseISO(task.date), d1 = parseISO(dateISO);
+  switch (r.freq) {
+    case 'daily':
+      return Math.round((d1 - d0) / 864e5) % n === 0;
+    case 'weekly':
+      return Math.round((d1 - d0) / 864e5) % (7 * n) === 0;
+    case 'monthly': {
+      const months = (d1.getFullYear() - d0.getFullYear()) * 12 + (d1.getMonth() - d0.getMonth());
+      return months >= 0 && months % n === 0 && d1.getDate() === d0.getDate();
+    }
+    case 'yearly': {
+      const years = d1.getFullYear() - d0.getFullYear();
+      return years >= 0 && years % n === 0 && d1.getMonth() === d0.getMonth() && d1.getDate() === d0.getDate();
+    }
+    default: return false;
+  }
+}
+
+/** 范围内的发生日期 */
+function taskOccurrences(task, fromISO, toISO) {
+  if (!isRepeating(task)) return task.date >= fromISO && task.date <= toISO ? [task.date] : [];
+  const out = [];
+  let d = parseISO(fromISO < task.date ? task.date : fromISO);
+  const end = parseISO(toISO);
+  let guard = 0;
+  while (d <= end && guard++ < 4000) {
+    const s = iso(d);
+    if (occursOn(task, s)) out.push(s);
+    d = addDays(d, 1);
+  }
+  return out;
+}
+
+function isOccDone(task, dateISO) {
+  return isRepeating(task) ? (task.completedDates || []).includes(dateISO) : !!task.done;
+}
+function makeOcc(task, dateISO) {
+  return {
+    key: task.id + '@' + dateISO,
+    task, date: dateISO,
+    title: task.title, category: task.category, priority: task.priority,
+    notes: task.notes, done: isOccDone(task, dateISO), repeat: task.repeat
+  };
+}
+/** 取某段日期里的所有事项，按 日期 → 完成状态 → 重要性 → 创建时间 排序 */
+function occInRange(fromISO, toISO, opts) {
+  const o = Object.assign({ includeDone: true, filter: '' }, opts || {});
+  const list = [];
+  const q = o.filter ? o.filter.toLowerCase() : '';
+  for (const t of store.tasks) {
+    if (q && !(t.title + ' ' + t.notes).toLowerCase().includes(q)) continue;
+    for (const d of taskOccurrences(t, fromISO, toISO)) {
+      const occ = makeOcc(t, d);
+      if (!o.includeDone && occ.done) continue;
+      list.push(occ);
+    }
+  }
+  list.sort(cmpOcc);
+  return list;
+}
+function cmpOcc(a, b) {
+  if (a.date !== b.date) return a.date < b.date ? -1 : 1;
+  if (a.done !== b.done) return a.done ? 1 : -1;
+  if (a.priority !== b.priority) return b.priority - a.priority;
+  return String(a.task.createdAt).localeCompare(String(b.task.createdAt));
+}
+
+/* ---------------------------------------------------------------
+   3. 状态
+   --------------------------------------------------------------- */
+const state = {
+  view: 'month',
+  cursor: new Date(),
+  selected: todayISO(),
+  showDone: false,
+  search: '',
+  panelOpen: false
+};
+
+function updateUrl() {
+  const u = new URL(location.href);
+  u.searchParams.set('view', state.view);
+  u.searchParams.set('d', iso(state.cursor));
+  if (state.search) u.searchParams.set('q', state.search); else u.searchParams.delete('q');
+  const next = u.pathname + u.search + u.hash;
+  if (location.pathname + location.search + location.hash !== next) history.replaceState(null, '', next);
+}
+function readUrl() {
+  const p = new URLSearchParams(location.search);
+  const v = p.get('view');
+  if (['month', 'week', 'agenda', 'year'].includes(v)) state.view = v;
+  const d = p.get('d');
+  if (/^\d{4}-\d{2}-\d{2}$/.test(d || '')) { state.cursor = parseISO(d); state.selected = d; }
+  const q = p.get('q');
+  if (q) state.search = q;
+  return p.get('new') === '1';
+}
+
+/* ---------------------------------------------------------------
+   4. 颜色
+   --------------------------------------------------------------- */
+function hexRgb(hex) {
+  const h = String(hex || '#64748b').replace('#', '');
+  return [parseInt(h.slice(0, 2), 16), parseInt(h.slice(2, 4), 16), parseInt(h.slice(4, 6), 16)];
+}
+const tint = (hex, a) => { const [r, g, b] = hexRgb(hex); const m = (c) => Math.round(c + (255 - c) * a); return '#' + [r, g, b].map((c) => m(c).toString(16).padStart(2, '0')).join(''); };
+const shade = (hex, a) => { const [r, g, b] = hexRgb(hex); const m = (c) => Math.round(c * (1 - a)); return '#' + [r, g, b].map((c) => m(c).toString(16).padStart(2, '0')).join(''); };
+function catStyle(cat) {
+  const dark = document.documentElement.dataset.theme === 'dark';
+  const bg = dark ? shade(cat.color, 0.80) : tint(cat.color, 0.87);
+  const fg = dark ? tint(cat.color, 0.32) : cat.color;
+  return `--chip-c:${fg};--chip-bg:${bg};--c:${cat.color};--soft:${bg};`;
+}
+
+/* ---------------------------------------------------------------
+   5. 渲染
+   --------------------------------------------------------------- */
+const dom = {};
+function cacheDom() {
+  Object.assign(dom, {
+    stage: $('#stage'), panel: $('#panel'), panelBody: $('#panelBody'),
+    monthGrid: $('#monthGrid'), monthHead: $('#monthHead'),
+    viewMonth: $('#view-month'), viewWeek: $('#view-week'), viewAgenda: $('#view-agenda'),
+    viewYear: $('#view-year'), viewSearch: $('#view-search'),
+    title: $('#periodTitle'), sub: $('#periodSub')
+  });
+}
+
+function render() {
+  $$('.viewtabs button').forEach((b) => b.setAttribute('aria-selected', String(b.dataset.view === state.view)));
+  [dom.viewMonth, dom.viewWeek, dom.viewAgenda, dom.viewYear, dom.viewSearch].forEach((v) => { v.hidden = true; });
+  if (state.search.trim()) {
+    dom.viewSearch.hidden = false; renderSearch();
+  } else if (state.view === 'week') {
+    dom.viewWeek.hidden = false; renderWeek();
+  } else if (state.view === 'agenda') {
+    dom.viewAgenda.hidden = false; renderAgenda();
+  } else if (state.view === 'year') {
+    dom.viewYear.hidden = false; renderYear();
+  } else {
+    dom.viewMonth.hidden = false; renderMonth();
+  }
+  renderPanel();
+  updateHeader();
+  updateUrl();
+  requestAnimationFrame(layoutStage);
+}
+
+function updateHeader() {
+  const c = state.cursor;
+  const weekStart = startOfWeek(c);
+  if (state.view === 'month') {
+    dom.title.textContent = `${c.getFullYear()} 年 ${c.getMonth() + 1} 月`;
+    const n = occInRange(iso(new Date(c.getFullYear(), c.getMonth(), 1)), iso(new Date(c.getFullYear(), c.getMonth() + 1, 0)), { includeDone: state.showDone }).length;
+    dom.sub.textContent = n ? `共 ${n} 件` : '还空着';
+  } else if (state.view === 'week') {
+    const e = addDays(weekStart, 6);
+    dom.title.textContent = `${weekStart.getMonth() + 1}月${weekStart.getDate()}日 – ${e.getMonth() + 1}月${e.getDate()}日`;
+    dom.sub.textContent = `${weekStart.getFullYear()} 年`;
+  } else if (state.view === 'year') {
+    dom.title.textContent = `${c.getFullYear()} 年`;
+    dom.sub.textContent = '';
+  } else {
+    dom.title.textContent = '全部日程';
+    dom.sub.textContent = store.tasks.length ? `${store.tasks.length} 条任务` : '';
+  }
+}
+
+/* ---------- 月 ---------- */
+function renderMonth() {
+  const first = new Date(state.cursor.getFullYear(), state.cursor.getMonth(), 1);
+  const gridStart = startOfWeek(first);
+  const today = todayISO();
+  dom.monthHead.innerHTML = '';
+  for (let i = 0; i < 7; i++) {
+    const d = addDays(gridStart, i);
+    dom.monthHead.appendChild(el('div', d.getDay() === 0 || d.getDay() === 6 ? 'we' : '', '周' + WEEK_CN[d.getDay()]));
+  }
+  const fromISO = iso(gridStart), toISO = iso(addDays(gridStart, 41));
+  const all = occInRange(fromISO, toISO, { includeDone: state.showDone });
+  const byDay = new Map();
+  for (const o of all) {
+    if (!byDay.has(o.date)) byDay.set(o.date, []);
+    byDay.get(o.date).push(o);
+  }
+  const frag = document.createDocumentFragment();
+  for (let i = 0; i < 42; i++) {
+    const d = addDays(gridStart, i);
+    const ds = iso(d);
+    const list = byDay.get(ds) || [];
+    const cell = el('div', 'mcell');
+    if (d.getMonth() !== state.cursor.getMonth()) cell.classList.add('out');
+    if (d.getDay() === 0 || d.getDay() === 6) cell.classList.add('we');
+    if (ds === today) cell.classList.add('today');
+    if (ds === state.selected) cell.classList.add('sel');
+    cell.dataset.date = ds;
+    cell.setAttribute('role', 'gridcell');
+    cell.setAttribute('aria-label', `${d.getMonth() + 1}月${d.getDate()}日，${list.length}件事`);
+
+    const head = el('div', 'dnum');
+    head.appendChild(el('b', '', String(d.getDate())));
+    if (list.length) {
+      head.appendChild(el('span', 'cnt', String(list.length)));
+      head.appendChild(el('span', 'mcnt', String(list.length)));
+    }
+    cell.appendChild(head);
+
+    const chips = el('div', 'chips');
+    list.slice(0, 3).forEach((o) => {
+      const cat = store.cat(o.category);
+      const c = el('button', 'chip' + (o.done ? ' done' : ''));
+      c.type = 'button';
+      c.dataset.occ = o.key;
+      c.style.cssText = catStyle(cat);
+      c.innerHTML = `<span class="dot"></span><span class="n">${esc(o.title)}</span>${isRepeating(o.task) ? '<span class="rp">↻</span>' : ''}`;
+      chips.appendChild(c);
+    });
+    if (list.length > 3) {
+      const more = el('button', 'more', `+${list.length - 3}`);
+      more.type = 'button';
+      more.dataset.date = ds;
+      chips.appendChild(more);
+    }
+    cell.appendChild(chips);
+
+    const dots = el('div', 'dots');
+    list.slice(0, 4).forEach((o) => {
+      const i2 = el('i');
+      i2.style.setProperty('--dc', store.cat(o.category).color);
+      if (o.done) i2.style.opacity = '.35';
+      dots.appendChild(i2);
+    });
+    cell.appendChild(dots);
+    frag.appendChild(cell);
+  }
+  dom.monthGrid.replaceChildren(frag);
+}
+
+/* ---------- 本周清单 ---------- */
+function renderWeek() {
+  const start = startOfWeek(parseISO(state.selected) || state.cursor);
+  const days = Array.from({ length: 7 }, (_, i) => addDays(start, i));
+  const fromISO = iso(days[0]), toISO = iso(days[6]);
+  const all = occInRange(fromISO, toISO, { includeDone: state.showDone });
+  const byDay = new Map();
+  for (const o of all) {
+    if (!byDay.has(o.date)) byDay.set(o.date, []);
+    byDay.get(o.date).push(o);
+  }
+  const root = dom.viewWeek;
+  root.innerHTML = '';
+  const today = todayISO();
+  for (const d of days) {
+    const ds = iso(d);
+    const list = byDay.get(ds) || [];
+    const box = el('div', 'wl-day' + (ds === today ? ' today' : '') + (ds === state.selected ? ' sel' : ''));
+    box.dataset.date = ds;
+    const h = el('div', 'wl-h' + (ds === today ? ' today' : ''));
+    h.innerHTML = `<span class="wd">${WEEK_FULL[d.getDay()]}</span><span class="dt">${d.getMonth() + 1} 月 ${d.getDate()} 日</span>`
+      + (relLabel(ds) ? `<span class="rel">${relLabel(ds)}</span>` : '')
+      + `<span class="n">${list.length ? list.length + ' 件' : ''}</span>`;
+    box.appendChild(h);
+    if (list.length) {
+      const items = el('div', 'wl-items');
+      list.forEach((o) => items.appendChild(rowFor(o)));
+      box.appendChild(items);
+    } else {
+      box.appendChild(el('div', 'wl-empty', '这天没有安排'));
+    }
+    root.appendChild(box);
+  }
+}
+
+/** 通用事项行：复选框 + 标题 + 分类/重复 */
+function rowFor(o) {
+  const cat = store.cat(o.category);
+  const row = el('div', 'arow' + (o.done ? ' done' : ''));
+  row.dataset.occ = o.key;
+  row.style.cssText = catStyle(cat);
+  const check = el('button', 'check');
+  check.type = 'button';
+  check.dataset.toggle = o.key;
+  check.setAttribute('role', 'checkbox');
+  check.setAttribute('aria-checked', String(o.done));
+  check.setAttribute('aria-label', o.done ? '标记为未完成' : '标记为完成');
+  check.innerHTML = ico('check');
+  const main = el('div', 'main');
+  const ttl = el('div', 'ttl');
+  ttl.appendChild(document.createTextNode(o.title));
+  if (o.priority >= 2) {
+    const flag = el('span', 'badge-rep');
+    flag.style.cssText = `color:${o.priority >= 3 ? 'var(--danger)' : 'var(--warn)'};border-color:currentColor`;
+    flag.textContent = o.priority >= 3 ? '紧要' : '重要';
+    ttl.appendChild(flag);
+  }
+  const meta = el('div', 'meta');
+  const pill = el('span', 'cat-pill', cat.name);
+  meta.appendChild(pill);
+  if (isRepeating(o.task)) {
+    const b = el('span', 'badge-rep');
+    b.innerHTML = ico('repeat') + ' ' + esc(repeatShort(o.task));
+    meta.appendChild(b);
+  }
+  if (o.notes) {
+    const n = el('span', '');
+    n.innerHTML = ico('note');
+    meta.appendChild(n);
+  }
+  row.appendChild(check);
+  row.appendChild(main);
+  main.appendChild(ttl);
+  main.appendChild(meta);
+  return row;
+}
+
+/* ---------- 全部日程 ---------- */
+function renderAgenda() {
+  const today = todayISO();
+  const root = dom.viewAgenda;
+  root.innerHTML = '';
+  const base = parseISO(state.cursor);
+  const now = new Date();
+  const startMonth = new Date(now.getFullYear(), now.getMonth(), 1);
+  const from = base > startMonth ? base : startMonth;
+  const fromISO = iso(from);
+  const toISO = iso(addDays(from, 180));
+  const list = occInRange(fromISO, toISO, { includeDone: state.showDone });
+
+  const overdue = occInRange('1970-01-01', iso(addDays(now, -1)), { includeDone: false })
+    .sort((a, b) => (a.date > b.date ? -1 : 1));
+
+  if (!list.length && !overdue.length) {
+    root.innerHTML = `<div class="empty">${ico('inbox')}<p>还没有任何安排。<br>点右下角「＋」加第一件事。</p></div>`;
+    return;
+  }
+  if (overdue.length) {
+    const g = el('div', 'g');
+    g.innerHTML = `<div class="ghead"><b style="color:var(--danger)">逾期未完成</b><span class="wk">${overdue.length} 项</span><i class="ln"></i></div>`;
+    overdue.slice(0, 15).forEach((o) => g.appendChild(rowFor(o)));
+    root.appendChild(g);
+  }
+  const byDay = new Map();
+  for (const o of list) {
+    if (!byDay.has(o.date)) byDay.set(o.date, []);
+    byDay.get(o.date).push(o);
+  }
+  for (const [ds, items] of byDay) {
+    const d = parseISO(ds);
+    const g = el('div', 'g');
+    const rel = relLabel(ds);
+    g.innerHTML = `<div class="ghead"><b>${d.getMonth() + 1} 月 ${d.getDate()} 日</b>`
+      + `<span class="wk">周${WEEK_CN[d.getDay()]}${rel ? ' · ' + rel : ''}</span><i class="ln"></i>`
+      + `<span class="wk">${items.length} 件</span></div>`;
+    items.forEach((o) => g.appendChild(rowFor(o)));
+    root.appendChild(g);
+  }
+}
+
+/* ---------- 全年 ---------- */
+function renderYear() {
+  const y = state.cursor.getFullYear();
+  const root = dom.viewYear;
+  root.innerHTML = '';
+  const all = occInRange(`${y}-01-01`, `${y}-12-31`, { includeDone: true });
+  const count = new Map();
+  for (const o of all) count.set(o.date, (count.get(o.date) || 0) + 1);
+  const today = todayISO();
+  for (let m = 0; m < 12; m++) {
+    const box = el('div', 'mini');
+    const monthTotal = all.filter((o) => o.date.startsWith(`${y}-${pad(m + 1)}`)).length;
+    const h = el('h3');
+    h.innerHTML = `<span>${m + 1} 月</span><span style="color:var(--text-3);font-weight:400">${monthTotal || ''}</span>`;
+    h.onclick = () => { state.cursor = new Date(y, m, 1); state.view = 'month'; render(); };
+    box.appendChild(h);
+    const g = el('div', 'mg');
+    ['一', '二', '三', '四', '五', '六', '日'].forEach((w) => g.appendChild(el('div', 'wd', w)));
+    const gs = startOfWeek(new Date(y, m, 1));
+    for (let i = 0; i < 42; i++) {
+      const d = addDays(gs, i);
+      const ds = iso(d);
+      const b = el('button', '', String(d.getDate()));
+      b.type = 'button'; b.dataset.date = ds;
+      if (d.getMonth() !== m) b.classList.add('out');
+      if (ds === today) b.classList.add('today');
+      if (count.has(ds)) b.classList.add('has');
+      g.appendChild(b);
+    }
+    box.appendChild(g);
+    root.appendChild(box);
+  }
+}
+
+/* ---------- 搜索 ---------- */
+function renderSearch() {
+  const q = state.search.trim();
+  const root = dom.viewSearch;
+  root.innerHTML = '';
+  if (!q) return;
+  const list = occInRange('1970-01-01', iso(addDays(new Date(), 730)), { includeDone: true, filter: q });
+  if (!list.length) {
+    root.innerHTML = `<div class="empty">${ico('search')}<p>没有找到包含「${esc(q)}」的任务</p></div>`;
+    return;
+  }
+  const head = el('div', 'ghead');
+  head.style.cssText = 'display:flex;align-items:center;gap:8px;margin-bottom:6px';
+  head.innerHTML = `<b style="font-size:14px">搜索结果</b><span class="wk" style="color:var(--text-3);font-size:11.5px">${list.length} 项</span><i style="flex:1;height:1px;background:var(--line)"></i>`;
+  root.appendChild(head);
+  const ql = q.toLowerCase();
+  for (const o of list.slice(0, 300)) {
+    const row = el('div', 'srline');
+    row.dataset.occ = o.key;
+    const d = parseISO(o.date);
+    row.appendChild(el('span', 'dt', `${d.getMonth() + 1}/${d.getDate()} 周${WEEK_CN[d.getDay()]}`));
+    const tt = el('span', 'tt');
+    const title = o.title, idx = title.toLowerCase().indexOf(ql);
+    tt.innerHTML = idx >= 0
+      ? esc(title.slice(0, idx)) + '<mark>' + esc(title.slice(idx, idx + q.length)) + '</mark>' + esc(title.slice(idx + q.length))
+      : esc(title);
+    row.appendChild(tt);
+    const cat = store.cat(o.category);
+    const pill = el('span', 'cat-pill', cat.name);
+    pill.style.cssText = catStyle(cat);
+    row.appendChild(pill);
+    root.appendChild(row);
+  }
+}
+
+/* ---------- 当日面板 ---------- */
+function renderPanel() {
+  const ds = state.selected;
+  const d = parseISO(ds);
+  $('#panelDay').textContent = String(d.getDate());
+  $('#panelWeek').textContent = WEEK_FULL[d.getDay()];
+  $('#panelMonth').textContent = `${d.getFullYear()} 年 ${d.getMonth() + 1} 月`;
+  const rel = relLabel(ds);
+  const relEl = $('#panelRel');
+  relEl.hidden = !rel;
+  relEl.textContent = rel;
+
+  const body = dom.panelBody;
+  body.innerHTML = '';
+  const list = occInRange(ds, ds, { includeDone: true });
+  const open = list.filter((o) => !o.done);
+  const done = list.filter((o) => o.done);
+
+  if (!list.length) {
+    body.innerHTML = `<div class="empty">${ico('cal')}<p>这天还没有安排<br>在下面输入框加一件事</p></div>`;
+  } else {
+    open.forEach((o) => body.appendChild(panelRow(o)));
+    if (done.length) {
+      const head = el('div', 'pitem group-title');
+      head.style.display = 'flex';
+      head.style.alignItems = 'center';
+      head.textContent = `已完成 ${done.length}`;
+      if (!state.showDone) {
+        const toggle = el('button', 'btn sm', '显示');
+        toggle.type = 'button';
+        toggle.style.marginLeft = 'auto';
+        toggle.onclick = () => { state.showDone = true; store.settings.showDone = true; store.saveSettings(); render(); };
+        head.appendChild(toggle);
+        body.appendChild(head);
+      } else {
+        body.appendChild(head);
+        done.forEach((o) => body.appendChild(panelRow(o)));
+      }
+    }
+    body.appendChild(el('div', 'pitem group-title', ''));
+  }
+
+  // 逾期提示
+  const overdue = occInRange('1970-01-01', iso(addDays(new Date(), -1)), { includeDone: false });
+  if (overdue.length && ds >= todayISO()) {
+    const tip = el('div', 'pitem group-title link', `有 ${overdue.length} 项逾期未完成 · 点这里查看`);
+    tip.onclick = () => { state.view = 'agenda'; closePanel(); render(); };
+    body.appendChild(tip);
+  }
+}
+
+function panelRow(o) {
+  const cat = store.cat(o.category);
+  const item = el('div', 'pitem' + (o.done ? ' done' : ''));
+  item.style.cssText = catStyle(cat);
+  const check = el('button', 'check');
+  check.type = 'button';
+  check.dataset.toggle = o.key;
+  check.setAttribute('role', 'checkbox');
+  check.setAttribute('aria-checked', String(o.done));
+  check.setAttribute('aria-label', o.done ? '标记为未完成' : '标记为完成');
+  check.innerHTML = ico('check');
+  const body = el('div', 'body');
+  body.dataset.occ = o.key;
+  body.appendChild(el('div', 'ttl', o.title));
+  if (o.notes) {
+    const note = el('div', 'meta', o.notes.length > 70 ? o.notes.slice(0, 70) + '…' : o.notes);
+    body.appendChild(note);
+  }
+  const meta = el('div', 'meta');
+  const pill = el('span', 'cat-pill', cat.name);
+  meta.appendChild(pill);
+  if (isRepeating(o.task)) {
+    const b = el('span', 'badge-rep');
+    b.innerHTML = ico('repeat') + ' ' + esc(repeatShort(o.task));
+    meta.appendChild(b);
+  }
+  body.appendChild(meta);
+  const act = el('div', 'act');
+  const del = el('button', 'i-btn');
+  del.type = 'button';
+  del.dataset.del = o.key;
+  del.title = '删除';
+  del.setAttribute('aria-label', '删除');
+  del.innerHTML = ico('trash');
+  act.appendChild(del);
+  item.appendChild(check);
+  item.appendChild(body);
+  item.appendChild(act);
+  return item;
+}
+
+/* ---------------------------------------------------------------
+   6. 交互
+   --------------------------------------------------------------- */
+function setView(v) { state.view = v; render(); }
+function selectDay(ds) {
+  state.selected = ds;
+  const d = parseISO(ds);
+  if (state.view === 'month' && d.getMonth() !== state.cursor.getMonth()) state.cursor = d;
+  if (state.view === 'week') state.cursor = d;
+  render();
+  if (window.matchMedia('(max-width:1039px)').matches) openPanel();
+}
+function goToday() {
+  const t = new Date();
+  state.cursor = t; state.selected = iso(t);
+  render();
+}
+function shift(delta) {
+  const c = state.cursor;
+  if (state.view === 'month') state.cursor = new Date(c.getFullYear(), c.getMonth() + delta, 1);
+  else if (state.view === 'week') state.cursor = addDays(c, 7 * delta);
+  else if (state.view === 'year') state.cursor = new Date(c.getFullYear() + delta, c.getMonth(), 1);
+  else state.cursor = addDays(c, 30 * delta);
+  render();
+}
+function openPanel() {
+  state.panelOpen = true;
+  dom.panel.classList.add('open');
+  $('#scrim').classList.add('show');
+  document.body.classList.add('panel-open');
+  // 把清单的实际高度告诉 CSS，提示条会落在清单上沿之外
+  requestAnimationFrame(() => {
+    const h = dom.panel.getBoundingClientRect().height;
+    if (h) document.documentElement.style.setProperty('--panel-h', Math.round(h) + 'px');
+  });
+}
+function closePanel() {
+  state.panelOpen = false;
+  dom.panel.classList.remove('open');
+  $('#scrim').classList.remove('show');
+  document.body.classList.remove('panel-open');
+}
+
+/* 手机上把月历高度算准：可用高度 = 视口 - 顶栏 - 工具栏 - 卡片留白 */
+function layoutStage() {
+  const mobile = window.matchMedia('(max-width: 700px)').matches;
+  const grid = dom.monthGrid;
+  if (!mobile) {
+    grid.classList.remove('fill');
+    document.documentElement.style.removeProperty('--stage-h');
+    document.documentElement.style.removeProperty('--stage-h-panel');
+    return;
+  }
+  grid.classList.add('fill');
+  const top = dom.stage.getBoundingClientRect().top;
+  const vh = window.innerHeight;
+  const head = document.querySelector('.month-head').getBoundingClientRect().height;
+  const cardPad = 22;
+  const total = Math.max(260, vh - top - head - cardPad - 10);
+  // 面板打开时把日历整体往上顶，露出底部抽屉
+  const panelH = dom.panel.getBoundingClientRect().height || Math.min(560, vh * 0.62);
+  const totalPanel = Math.max(200, vh - top - panelH - head - cardPad);
+  document.documentElement.style.setProperty('--stage-h', Math.round(total) + 'px');
+  document.documentElement.style.setProperty('--stage-h-panel', Math.round(totalPanel) + 'px');
+}
+
+function toggleOcc(key) {
+  const [taskId, dateISO] = key.split('@');
+  const task = store.get(taskId);
+  if (!task) return;
+  const before = isOccDone(task, dateISO);
+  if (isRepeating(task)) {
+    const set = new Set(task.completedDates || []);
+    if (before) set.delete(dateISO); else set.add(dateISO);
+    task.completedDates = Array.from(set).sort().slice(-500);
+  } else {
+    task.done = !before;
+    task.doneAt = before ? '' : new Date().toISOString();
+  }
+  store.upsert(task);
+  pushTask(task);
+  render();
+  if (!before) {
+    toast('完成：' + task.title, '撤销', () => toggleOcc(key), 4000);
+  }
+}
+
+function deleteOcc(key) {
+  const [taskId, dateISO] = key.split('@');
+  const task = store.get(taskId);
+  if (!task) return;
+  if (isRepeating(task) && dateISO !== task.date) {
+    toast('这是重复任务中的一个，删除会删掉整条重复', null, null, 2600);
+    return;
+  }
+  const backup = JSON.parse(JSON.stringify(task));
+  store.remove(taskId);
+  pushDelete(taskId);
+  render();
+  toast('已删除「' + backup.title + '」', '撤销', () => {
+    store.upsert(backup);
+    pushTask(backup);
+    render();
+  }, 6000);
+}
+
+/* ---------------------------------------------------------------
+   7. 任务编辑器
+   --------------------------------------------------------------- */
+let editingId = null;
+let returnFocus = null;
+
+function openEditor(prefill) {
+  const p = prefill || {};
+  const task = p.id ? store.get(p.id) : null;
+  editingId = task ? task.id : null;
+  returnFocus = document.activeElement;
+  $('#taskDlgTitle').textContent = task
+    ? (isRepeating(task) && p.date && p.date !== task.date ? '编辑（整条重复）' : '编辑')
+    : '新建';
+  $('#taskDelete').hidden = !task;
+  $('#fId').value = task ? task.id : '';
+  $('#fTitle').value = task ? task.title : (p.title || '');
+  $('#fDate').value = task ? task.date : (p.date || state.selected);
+  const pri = task ? task.priority : 1;
+  $$('#fPri input').forEach((r) => { r.checked = Number(r.value) === pri; });
+  const rep = task ? task.repeat : { freq: 'none', interval: 1, until: '' };
+  $('#fRepFreq').value = rep.freq || 'none';
+  $('#fRepInt').value = rep.interval || 1;
+  $('#fRepUntil').value = rep.until || '';
+  syncRepeatUi();
+  $('#fNote').value = task ? task.notes || '' : '';
+  renderCatChooser(task ? task.category : (p.category || 'default'));
+  const dlg = $('#taskDlg');
+  if (!dlg.open) dlg.showModal();
+  setTimeout(() => { $('#fTitle').focus(); $('#fTitle').select(); }, 60);
+}
+
+function syncRepeatUi() {
+  const freq = $('#fRepFreq').value;
+  const on = freq !== 'none';
+  $('#fRepInt').hidden = !on;
+  $('#repUntilWrap').hidden = !on;
+  $('#repHint').textContent = on
+    ? '重复会在日历上自动铺开。改这里会作用于整条重复；只想完成其中一天，在日历上勾那一天即可。'
+    : '';
+}
+
+function renderCatChooser(selected) {
+  const box = $('#fCat');
+  box.innerHTML = '';
+  for (const c of store.categories) {
+    const label = el('label', 'catopt');
+    label.style.cssText = catStyle(c);
+    const input = document.createElement('input');
+    input.type = 'radio'; input.name = 'fcat'; input.value = c.id;
+    input.checked = c.id === selected;
+    const span = el('span');
+    span.innerHTML = `<i></i>${esc(c.name)}`;
+    label.appendChild(input);
+    label.appendChild(span);
+    box.appendChild(label);
+  }
+}
+
+function collectForm() {
+  const id = $('#fId').value || uid();
+  const old = store.get(id);
+  const catInput = $('#fCat input:checked');
+  const freq = $('#fRepFreq').value;
+  const task = sanitize({
+    id,
+    title: $('#fTitle').value.trim() || '未命名',
+    notes: $('#fNote').value,
+    date: $('#fDate').value || todayISO(),
+    category: catInput ? catInput.value : 'default',
+    priority: Number(($('#fPri input:checked') || {}).value) || 0,
+    repeat: { freq, interval: Number($('#fRepInt').value) || 1, until: freq === 'none' ? '' : ($('#fRepUntil').value || '') },
+    done: old ? old.done : false,
+    doneAt: old ? old.doneAt : '',
+    completedDates: old ? old.completedDates : [],
+    createdAt: old ? old.createdAt : new Date().toISOString(),
+    updatedAt: new Date().toISOString()
+  });
+  return task;
+}
+
+function saveEditor() {
+  const task = collectForm();
+  const isNew = !store.get(task.id);
+  store.upsert(task);
+  pushTask(task);
+  state.selected = task.date;
+  state.cursor = parseISO(task.date);
+  const dlg = $('#taskDlg');
+  if (dlg.open) dlg.close();
+  render();
+  if (isNew) toast('已添加：' + task.title);
+}
+
+/* ---------------------------------------------------------------
+   8. 同步
+      · 云端（Supabase）——默认，电脑关机也能用
+      · 局域网（电脑上的 server.js）——备用
+   --------------------------------------------------------------- */
+
+/* 把远端返回的一批任务合并进本机。局域网和云端共用这一份逻辑，
+   保证两种模式的行为完全一致。返回「有没有发生变化」。 */
+function applyRemote(data) {
+  let changed = false;
+  const byId = new Map(store.tasks.map((t) => [t.id, t]));
+
+  // —— 用户点过「清空本机数据」时：把远端还活着的任务一并删掉，不能"复活" ——
+  const wiped = localStorage.getItem('cal.wipedAt');
+  const remoteLive = (data.tasks || []).filter((t) => t && t.id && !t.deleted).map((t) => t.id);
+  const blocked = new Set();
+  if (wiped && !store.tasks.length && remoteLive.length) {
+    for (const id of remoteLive) {
+      blocked.add(id);
+      byId.set(id, { id, title: '', deleted: true, updatedAt: new Date().toISOString() });
+      changed = true;
+      sync.pending.add(id + '#del');
+    }
+    localStorage.removeItem('cal.wipedAt');
+  }
+
+  for (const raw of data.tasks || []) {
+    if (!raw || !raw.id) continue;
+    if (blocked.has(raw.id)) continue; // 已被上面判了死刑，别又灌回来
+    if (raw.deleted) { if (byId.delete(raw.id)) changed = true; continue; }
+    const cur = byId.get(raw.id);
+    if (!cur || String(raw.updatedAt || '') > String(cur.updatedAt || '')) {
+      byId.set(raw.id, sanitize(raw));
+      changed = true;
+    }
+  }
+
+  if (data.profile && Array.isArray(data.profile.categories) && data.profile.categories.length
+      && String(data.profile.updatedAt || '') > String(store.settings.profileAt || '')) {
+    store.categories = data.profile.categories.map((c) => ({ id: c.id, name: c.name, color: c.color || '#64748b' }));
+    store.settings.profileAt = data.profile.updatedAt;
+    changed = true;
+  }
+
+  store.tasks = Array.from(byId.values()).filter((t) => t && !t.deleted);
+  store.settings.lastSync = new Date().toISOString();
+  sync.rememberIds();
+  store.saveSettings();
+  store.save();
+  return changed;
+}
+
+const localSync = {
+  online: false,
+  busy: false,
+  pending: new Set(),
+  timer: null,
+  base() { return (store.settings.syncUrl || '').replace(/\/+$/, ''); },
+  url(p) { return this.base() + p; },
+  /* 记录「这台设备曾经和服务器同步过哪些任务」。
+     单独存一份，这样即使设置被清空，也能识别出"是这台设备删掉的"，不会被服务器拉回来。 */
+  knownIds() {
+    try {
+      const raw = localStorage.getItem('cal.knownIds');
+      if (raw) return JSON.parse(raw) || [];
+    } catch (_) {}
+    return Array.isArray(store.settings.knownIds) ? store.settings.knownIds : [];
+  },
+  rememberIds() {
+    const ids = store.tasks.map((t) => t.id).slice(0, 4000);
+    store.settings.knownIds = ids;
+    try { localStorage.setItem('cal.knownIds', JSON.stringify(ids)); } catch (_) {}
+  },
+  setStatus(kind, text) {
+    const dot = $('#syncDot');
+    if (dot) dot.className = 'sync-dot' + (kind === 'on' ? ' on' : kind === 'off' ? ' off' : '');
+    const lb = $('#syncLabel');
+    if (lb) lb.textContent = text;
+    const sub = $('#brandSub');
+    if (sub) sub.textContent = kind === 'on' ? '已同步' : (this.base() ? '仅本机（未连上）' : '我的待办');
+    const st = $('#setSyncState');
+    if (st) {
+      st.textContent = kind === 'on'
+        ? `已连接 ${this.base().replace(/^https?:\/\//, '')} · 自动同步中`
+        : (this.base() ? '连不上电脑，数据先存在本机，下次打开会自动重试' : '未设置：数据只存在这台设备上');
+    }
+  },
+  async ping() {
+    if (!this.base()) { this.online = false; this.setStatus('', '本地'); return false; }
+    try {
+      const r = await fetch(this.url('/api/hello'), { cache: 'no-store', signal: AbortSignal.timeout(6000) });
+      if (!r.ok) throw new Error('HTTP ' + r.status);
+      const j = await r.json();
+      this.online = true;
+      if (j && j.lan && j.lan[0]) window.__LAN_URL__ = j.lan[0];
+      this.setStatus('on', '已同步');
+      return j;
+    } catch (_) {
+      this.online = false;
+      this.setStatus('off', '离线');
+      return false;
+    }
+  },
+  async pull(since) {
+    if (!this.base()) return false;
+    try {
+      const q = since ? '?since=' + encodeURIComponent(since) : '';
+      const r = await fetch(this.url('/api/state' + q), { cache: 'no-store', signal: AbortSignal.timeout(12000) });
+      if (!r.ok) throw new Error('HTTP ' + r.status);
+      const data = await r.json();
+      const changed = applyRemote(data);
+      if (changed) render();
+      this.online = true;
+      this.setStatus('on', '已同步');
+      return changed;
+    } catch (_) {
+      this.online = false;
+      this.setStatus('off', '离线');
+      return false;
+    }
+  },
+  async pushTask(task) {
+    if (!this.base()) return;
+    try {
+      const r = await fetch(this.url('/api/tasks/' + encodeURIComponent(task.id)), {
+        method: 'PUT', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(task), signal: AbortSignal.timeout(10000)
+      });
+      if (!r.ok) throw new Error('HTTP ' + r.status);
+      store.settings.lastSync = new Date().toISOString();
+      store.saveSettings();
+    } catch (_) {
+      this.pending.add(task.id);
+      this.setStatus('off', '待同步');
+    }
+  },
+  async pushDelete(id) {
+    if (!this.base()) return;
+    try {
+      const r = await fetch(this.url('/api/tasks/' + encodeURIComponent(id)), { method: 'DELETE', signal: AbortSignal.timeout(10000) });
+      if (!r.ok) throw new Error('HTTP ' + r.status);
+    } catch (_) {
+      this.pending.add(id + '#del');
+      this.setStatus('off', '待同步');
+    }
+  },
+  async pushProfile() {
+    if (!this.base()) return;
+    store.settings.profileAt = new Date().toISOString();
+    store.saveSettings();
+    try {
+      await fetch(this.url('/api/profile'), {
+        method: 'PUT', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ categories: store.categories, updatedAt: store.settings.profileAt }),
+        signal: AbortSignal.timeout(8000)
+      });
+    } catch (_) {}
+  },
+  async flush() {
+    if (!this.pending.size || !this.base()) return;
+    for (const it of Array.from(this.pending)) {
+      try {
+        if (it.endsWith('#del')) {
+          await fetch(this.url('/api/tasks/' + encodeURIComponent(it.slice(0, -4))), { method: 'DELETE', signal: AbortSignal.timeout(10000) });
+        } else {
+          const t = store.get(it);
+          if (!t) { this.pending.delete(it); continue; }
+          await fetch(this.url('/api/tasks/' + encodeURIComponent(t.id)), {
+            method: 'PUT', headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify(t), signal: AbortSignal.timeout(10000)
+          });
+        }
+        this.pending.delete(it);
+      } catch (_) { /* 下次再试 */ }
+    }
+  },
+  async fullSync() {
+    if (!this.base() || this.busy) return;
+    this.busy = true;
+    try {
+      if (!(await this.ping())) return;
+      await this.flush();
+      await this.pull(store.settings.lastSync || '');
+      if (!this.pending.size) this.setStatus('on', '已同步');
+    } finally { this.busy = false; }
+  },
+  async connect(url, direction) {
+    const clean = String(url || '').trim().replace(/\/+$/, '');
+    if (clean && !/^https?:\/\//i.test(clean)) return { ok: false, error: '地址要以 http:// 开头' };
+    store.settings.syncUrl = clean;
+    store.saveSettings();
+    this.pending.clear();
+    if (!clean) { this.setStatus('', '本地'); return { ok: true, local: true }; }
+    const hello = await this.ping();
+    if (!hello) return { ok: false, error: '连不上这个地址。确认电脑上的服务开着、手机和电脑在同一 Wi-Fi。' };
+    let remoteTasks = [];
+    try {
+      const r = await fetch(this.url('/api/state'), { cache: 'no-store', signal: AbortSignal.timeout(12000) });
+      remoteTasks = ((await r.json()).tasks || []).filter((t) => !t.deleted);
+    } catch (_) {}
+    if (direction === 'pull') {
+      store.tasks = remoteTasks.map(sanitize);
+      store.save();
+    } else if (direction === 'push') {
+      const r = await fetch(this.url('/api/import'), {
+        method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ tasks: store.tasks }), signal: AbortSignal.timeout(20000)
+      });
+      if (!r.ok) return { ok: false, error: '推送失败 HTTP ' + r.status };
+    } else {
+      await this.pull('');
+      await fetch(this.url('/api/import'), {
+        method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ tasks: store.tasks }), signal: AbortSignal.timeout(20000)
+      });
+    }
+    await this.pushProfile();
+    store.settings.serverId = hello.serverId || '';
+    store.settings.lastSync = new Date().toISOString();
+    store.saveSettings();
+    await this.pull('');
+    render();
+    return { ok: true, remoteCount: remoteTasks.length, localCount: store.tasks.length };
+  }
+};
+
+/* ---------- 云端（Supabase）---------- */
+const cloudSync = {
+  online: false,
+  busy: false,
+  pending: new Set(),
+  base() {
+    const s = store.settings;
+    return (s.cloudUrl || '').trim().replace(/\/+$/, '');
+  },
+  url(p) { return this.base() + p; },
+  knownIds() { return localSync.knownIds(); },
+  rememberIds() { return localSync.rememberIds(); },
+  setStatus(kind, text) {
+    const dot = $('#syncDot');
+    if (dot) dot.className = 'sync-dot' + (kind === 'on' ? ' on' : kind === 'off' ? ' off' : '');
+    const lb = $('#syncLabel');
+    if (lb) lb.textContent = text;
+    const sub = $('#brandSub');
+    if (sub) sub.textContent = kind === 'on' ? '已同步' : (this.base() ? '仅本机（未连上）' : '我的待办');
+    const st = $('#setSyncState');
+    if (st) {
+      st.textContent = kind === 'on'
+        ? '已连接云端 · 自动同步中'
+        : (SB.whoami() ? '云端暂时连不上，数据先在本机，稍后自动重试'
+                       : '还没登录云端账号，数据只存在这台设备上');
+    }
+  },
+  async ping() {
+    if (!this.base()) { this.online = false; this.setStatus('', '本地'); return false; }
+    try {
+      if (!(await SB.ready())) { this.online = false; this.setStatus('', '未登录'); return false; }
+      await SB.rest('/rest/v1/cal_tasks?select=id&limit=1');
+      this.online = true;
+      this.setStatus('on', '已同步');
+      return true;
+    } catch (_) {
+      this.online = false;
+      this.setStatus('off', '离线');
+      return false;
+    }
+  },
+  async pull() {
+    if (!this.base()) return false;
+    try {
+      if (!(await SB.ready())) { this.online = false; this.setStatus('', '未登录'); return false; }
+      const rows = await SB.rest('/rest/v1/cal_tasks?select=id,payload,deleted&order=updated_at.asc&limit=5000');
+      let profile = null;
+      try {
+        const p = await SB.rest('/rest/v1/cal_profile?select=categories,updated_at&limit=1');
+        if (p && p[0]) profile = { categories: p[0].categories, updatedAt: p[0].updated_at };
+      } catch (_) {}
+
+      const data = { tasks: [], profile };
+      for (const r of rows || []) {
+        if (r.deleted) data.tasks.push({ id: r.id, deleted: true });
+        else if (r.payload) data.tasks.push(Object.assign({}, r.payload, { id: r.id }));
+      }
+      const changed = applyRemote(data);
+      if (changed) render();
+      this.online = true;
+      this.setStatus('on', '已同步');
+      return changed;
+    } catch (err) {
+      this.online = false;
+      this.setStatus('off', err && (err.status === 401 || err.status === 403) ? '登录过期' : '离线');
+      return false;
+    }
+  },
+  async pushTask(task) {
+    if (!this.base()) return;
+    try {
+      if (!(await SB.ready())) { this.pending.add(task.id); this.setStatus('', '未登录'); return; }
+      await SB.rest('/rest/v1/cal_tasks?on_conflict=user_id,id', {
+        method: 'POST',
+        headers: { Prefer: 'resolution=merge-duplicates,return=minimal' },
+        body: [{ id: task.id, payload: task, deleted: false }]
+      });
+      store.settings.lastSync = new Date().toISOString();
+      store.saveSettings();
+    } catch (_) {
+      this.pending.add(task.id);
+      this.setStatus('off', '待同步');
+    }
+  },
+  async pushDelete(id) {
+    if (!this.base()) return;
+    try {
+      if (!(await SB.ready())) { this.pending.add(id + '#del'); this.setStatus('', '未登录'); return; }
+      await SB.rest('/rest/v1/cal_tasks?on_conflict=user_id,id', {
+        method: 'POST',
+        headers: { Prefer: 'resolution=merge-duplicates,return=minimal' },
+        body: [{ id, payload: { id, deleted: true }, deleted: true }]
+      });
+    } catch (_) {
+      this.pending.add(id + '#del');
+      this.setStatus('off', '待同步');
+    }
+  },
+  async pushProfile() {
+    if (!this.base()) return;
+    store.settings.profileAt = new Date().toISOString();
+    store.saveSettings();
+    try {
+      if (!(await SB.ready())) return;
+      await SB.rest('/rest/v1/cal_profile?on_conflict=user_id', {
+        method: 'POST',
+        headers: { Prefer: 'resolution=merge-duplicates,return=minimal' },
+        body: [{ categories: store.categories }]
+      });
+    } catch (_) {}
+  },
+  async flush() {
+    if (!this.pending.size || !this.base()) return;
+    for (const it of Array.from(this.pending)) {
+      try {
+        if (it.endsWith('#del')) await this.pushDelete(it.slice(0, -4));
+        else {
+          const t = store.get(it);
+          if (!t) { this.pending.delete(it); continue; }
+          await this.pushTask(t);
+        }
+        this.pending.delete(it);
+      } catch (_) { /* 下次再试 */ }
+    }
+  },
+  async fullSync() {
+    if (!this.base() || this.busy) return;
+    this.busy = true;
+    try {
+      await this.flush();
+      await this.pull();
+      if (!this.pending.size) this.setStatus('on', '已同步');
+    } finally { this.busy = false; }
+  },
+  /* 首次接通：两边合并且不丢数据 —— 先拉远端，再把本机全推上去 */
+  async connect() {
+    if (!this.base()) return { ok: false, error: '还没有填写云端地址' };
+    if (!(await SB.ready())) return { ok: false, error: '还没有登录云端账号' };
+    this.pending.clear();
+    await this.pull();
+    for (const t of store.tasks.slice()) await this.pushTask(t);
+    await this.pushProfile();
+    await this.pull();
+    render();
+    return { ok: true };
+  }
+};
+
+/* ---------- 统一入口：有云端用云端，否则用局域网 ---------- */
+function cloudOn() {
+  const s = store.settings;
+  return !!(String(s.cloudUrl || '').trim() && String(s.cloudKey || '').trim());
+}
+function pushSbConfig() {
+  const s = store.settings;
+  window.SB_CONFIG = {
+    url: String(s.cloudUrl || '').trim().replace(/\/+$/, ''),
+    key: String(s.cloudKey || '').trim()
+  };
+  if (window.SB) SB.reloadConfig();
+}
+
+const sync = {
+  timer: null,
+  impl() { return cloudOn() ? cloudSync : localSync; },
+  get pending() { return this.impl().pending; },
+  get online() { return this.impl().online; },
+  get busy() { return this.impl().busy; },
+  base() { return this.impl().base(); },
+  url(p) { return this.impl().url(p); },
+  knownIds() { return this.impl().knownIds(); },
+  rememberIds() { return this.impl().rememberIds(); },
+  setStatus(k, t) { return this.impl().setStatus(k, t); },
+  ping() { return this.impl().ping(); },
+  pull(s) { return this.impl().pull(s); },
+  pushTask(t) { return this.impl().pushTask(t); },
+  pushDelete(i) { return this.impl().pushDelete(i); },
+  pushProfile() { return this.impl().pushProfile(); },
+  flush() { return this.impl().flush(); },
+  fullSync() { return this.impl().fullSync(); },
+  connect(a) { return this.impl().connect(a); }
+};
+
+function pushTask(task) {
+  if (!sync.base()) return;
+  sync.pushTask(task).then(() => sync.pull(store.settings.lastSync || '').catch(() => {}));
+}
+function pushDelete(id) {
+  if (!sync.base()) return;
+  sync.pushDelete(id);
+}
+function startSyncLoop() {
+  clearInterval(sync.timer);
+  sync.timer = setInterval(() => {
+    if (!sync.base() || document.hidden) return;
+    sync.flush().then(() => sync.pull(store.settings.lastSync || ''));
+  }, cloudOn() ? 20000 : 12000);
+  window.addEventListener('online', () => sync.fullSync());
+  document.addEventListener('visibilitychange', () => { if (!document.hidden) sync.fullSync(); });
+  window.addEventListener('focus', () => sync.fullSync());
+}
+
+/* ---------------------------------------------------------------
+   9. 主题 / 设置 / 导出
+   --------------------------------------------------------------- */
+function applyTheme() {
+  const mode = store.settings.theme || 'auto';
+  const dark = mode === 'dark' || (mode === 'auto' && window.matchMedia('(prefers-color-scheme: dark)').matches);
+  document.documentElement.dataset.theme = dark ? 'dark' : 'light';
+  const icon = $('#themeIcon');
+  if (icon) icon.setAttribute('href', dark ? '#i-sun' : '#i-moon');
+  const meta = document.querySelector('meta[name="theme-color"]');
+  if (meta) meta.setAttribute('content', dark ? '#0c1017' : '#2563eb');
+}
+function toggleTheme() {
+  const dark = document.documentElement.dataset.theme === 'dark';
+  store.settings.theme = dark ? 'light' : 'dark';
+  store.saveSettings();
+  applyTheme();
+  render();
+}
+function openSettings() { renderSettings(); const d = $('#setDlg'); if (!d.open) d.showModal(); }
+
+function cloudMsg(t) { const n = $('#cloudMsg'); if (n) n.textContent = t || ''; }
+
+function saveCloudFields() {
+  const u = $('#cloudUrl'), k = $('#cloudKey');
+  store.settings.cloudUrl = ((u && u.value) || '').trim().replace(/\/+$/, '');
+  store.settings.cloudKey = ((k && k.value) || '').trim();
+  store.saveSettings();
+  pushSbConfig();
+}
+
+function openCloud() {
+  renderSettings();
+  const who = SB.whoami();
+  cloudMsg(cloudOn() ? (who ? '当前已登录：' + who.email : '已填地址，还没登录账号') : '');
+  const d = $('#cloudDlg');
+  if (!d.open) d.showModal();
+}
+
+async function finishCloudLogin() {
+  const e = $('#cloudEmail');
+  store.settings.cloudEmail = ((e && e.value) || '').trim();
+  store.saveSettings();
+  pushSbConfig();
+  const p = $('#cloudPwd'); if (p) p.value = '';
+  sync.pending.clear();
+  await cloudSync.connect();
+  render();
+  renderSettings();
+}
+
+function renderSettings() {
+  $('#setSyncUrl').value = store.settings.syncUrl || '';
+  sync.setStatus(sync.online ? 'on' : (sync.base() ? 'off' : ''), sync.online ? '已同步' : (sync.base() ? '离线' : '本地'));
+
+  // —— 云端状态 ——
+  const who = SB.whoami();
+  const cs = $('#cloudState');
+  if (cs) {
+    cs.textContent = !cloudOn()
+      ? '未开启 · 现在就只存在这台设备上'
+      : (who ? `已登录 ${who.email}` : '已填地址，但还没登录账号');
+  }
+  const cbtn = $('#cloudBtn');
+  if (cbtn) cbtn.textContent = cloudOn() ? '管理' : '开启';
+  const cu = $('#cloudUrl');
+  if (cu) cu.value = store.settings.cloudUrl || '';
+  const ck = $('#cloudKey');
+  if (ck) ck.value = store.settings.cloudKey || '';
+  const ce = $('#cloudEmail');
+  if (ce) ce.value = store.settings.cloudEmail || who && who.email || '';
+
+  // —— 扫码地址：云端模式下就是在用的这个网址 ——
+  const pool = [];
+  if (window.__LAN_URL__) pool.push(window.__LAN_URL__);
+  if (location.origin && /^https?:/.test(location.origin)) pool.push(location.origin);
+  if (!cloudOn() && sync.base()) pool.push(sync.base());
+  const seen = new Set();
+  const urls = pool.filter((u) => {
+    const k = String(u || '').replace(/\/+$/, '');
+    if (!k || seen.has(k)) return false;
+    seen.add(k); return true;
+  }).slice(0, 3);
+  if (!urls.length) urls.push(location.origin);
+  const lanIdx = urls.findIndex((u) => !/localhost|127\.0\.0\.1/.test(u));
+  if (lanIdx > 0) { const [lan] = urls.splice(lanIdx, 1); urls.unshift(lan); }
+
+  $('#qrUrl').textContent = urls[0];
+  const alts = urls.slice(1).filter((u) => !/localhost|127\.0\.0\.1/.test(u));
+  $('#qrAlt').innerHTML = alts.map((u) => `<div class="url" style="opacity:.7">${esc(u)}</div>`).join('');
+  const img = $('#qrImg');
+  try {
+    img.src = (window.QRLite)
+      ? QRLite.toDataUrl(QRLite.matrix(urls[0], 'M'), 8, 2)
+      : 'https://api.qrserver.com/v1/create-qr-code/?size=272x272&margin=0&data=' + encodeURIComponent(urls[0]);
+  } catch (_) {}
+  const isLoopback = /localhost|127\.0\.0\.1/.test(urls[0]);
+  $('#qrHint').innerHTML = isLoopback
+    ? '当前是电脑本机地址，手机打不开。先把网页放到网上（见「上云设置」），或填电脑的局域网地址。'
+    : '手机 Safari 扫码打开 → 点「分享」→「添加到主屏幕」，以后点图标即用。';
+
+  // 云端模式下行得通，就把「局域网同步」这一栏收起来，少点干扰
+  const hideLan = cloudOn();
+  ['#syncBlock', '#syncField'].forEach((sel) => {
+    const n = $(sel);
+    if (n) { n.hidden = hideLan; n.style.display = hideLan ? 'none' : ''; }
+  });
+
+  $('#aboutVer').textContent = '日程 v1.1 · '
+    + (cloudOn() ? (SB.whoami() ? '云端同步中' : '云端未登录') : (store.settings.syncUrl ? '局域网同步' : '仅本机存储'));
+}
+
+function exportJson() {
+  const data = store.exportAll();
+  const blob = new Blob([JSON.stringify(data, null, 2)], { type: 'application/json' });
+  const a = document.createElement('a');
+  const d = new Date();
+  a.href = URL.createObjectURL(blob);
+  a.download = `日程备份-${iso(d)}.json`;
+  document.body.appendChild(a);
+  a.click();
+  setTimeout(() => { URL.revokeObjectURL(a.href); a.remove(); }, 800);
+  toast('已导出 ' + store.tasks.length + ' 条任务');
+}
+
+function openCatManager() { renderCatManager(); const d = $('#catDlg'); if (!d.open) d.showModal(); }
+function renderCatManager() {
+  const list = $('#catList');
+  list.innerHTML = '';
+  if (store.categories.length <= 1) { list.innerHTML = '<div class="hint">至少保留一个分类</div>'; return; }
+  for (const c of store.categories) {
+    const row = el('div', 'setrow');
+    row.style.cssText = catStyle(c);
+    const txt = el('div', 'txt');
+    const inp = document.createElement('input');
+    inp.type = 'text'; inp.value = c.name; inp.maxLength = 12;
+    inp.style.cssText = 'height:34px;font-size:15px;font-weight:650;max-width:160px;border-color:transparent;background:transparent;padding-left:2px;color:var(--chip-c)';
+    inp.onchange = () => { c.name = inp.value.trim() || c.name; store.save(); render(); sync.pushProfile(); };
+    txt.appendChild(inp);
+    row.appendChild(txt);
+    const del = el('button', 'i-btn');
+    del.type = 'button'; del.innerHTML = ico('trash'); del.title = '删除分类';
+    del.onclick = () => {
+      if (!confirm(`删除分类「${c.name}」？里面的任务会回到「其他」。`)) return;
+      store.categories = store.categories.filter((x) => x.id !== c.id);
+      for (const t of store.tasks) if (t.category === c.id) t.category = 'default';
+      store.save(); renderCatManager(); render(); sync.pushProfile();
+    };
+    row.appendChild(del);
+    list.appendChild(row);
+  }
+}
+
+/* ---------------------------------------------------------------
+   10. 事件绑定
+   --------------------------------------------------------------- */
+function bindEvents() {
+  $$('.viewtabs button').forEach((b) => b.addEventListener('click', () => setView(b.dataset.view)));
+  $('#btnPrev').onclick = () => shift(-1);
+  $('#btnNext').onclick = () => shift(1);
+  $('#btnToday').onclick = goToday;
+  $('#btnAdd').onclick = () => openEditor({ date: state.selected });
+  $('#fab').onclick = () => openEditor({ date: state.selected });
+  $('#btnTheme').onclick = toggleTheme;
+  $('#btnSettings').onclick = openSettings;
+  $('#btnSync').onclick = async () => {
+    if (!sync.base()) { openSettings(); toast('还没开启同步'); return; }
+    if (cloudOn() && !SB.whoami()) { openCloud(); toast('先登录云端账号'); return; }
+    await sync.fullSync();
+    toast(sync.online ? '已同步' : '暂时连不上，数据都在本机，稍后自动重试');
+  };
+  $('#search').oninput = debounce((e) => { state.search = e.target.value; render(); }, 150);
+
+  // 月历
+  dom.monthGrid.addEventListener('click', (e) => {
+    const chip = e.target.closest('[data-occ]');
+    if (chip) {
+      const [id, ds] = chip.dataset.occ.split('@');
+      openEditor({ id, date: ds });
+      return;
+    }
+    const cell = e.target.closest('.mcell');
+    if (cell) selectDay(cell.dataset.date);
+  });
+
+  // 本周清单
+  dom.viewWeek.addEventListener('click', (e) => {
+    const tg = e.target.closest('[data-toggle]');
+    if (tg) { e.stopPropagation(); toggleOcc(tg.dataset.toggle); return; }
+    const row = e.target.closest('[data-occ]');
+    if (row) { const [id, ds] = row.dataset.occ.split('@'); openEditor({ id, date: ds }); return; }
+    const box = e.target.closest('.wl-day');
+    if (box) selectDay(box.dataset.date);
+  });
+
+  // 日程 / 搜索（复选框、删除、打开）
+  const delegated = (root) => root.addEventListener('click', (e) => {
+    const tg = e.target.closest('[data-toggle]');
+    if (tg) { e.stopPropagation(); toggleOcc(tg.dataset.toggle); return; }
+    const del = e.target.closest('[data-del]');
+    if (del) { e.stopPropagation(); deleteOcc(del.dataset.del); return; }
+    const occ = e.target.closest('[data-occ]');
+    if (occ) { const [id, ds] = occ.dataset.occ.split('@'); openEditor({ id, date: ds }); }
+  });
+  delegated(dom.viewAgenda);
+  delegated(dom.viewSearch);
+  delegated(dom.panelBody);
+
+  // 全年
+  dom.viewYear.addEventListener('click', (e) => {
+    const b = e.target.closest('button[data-date]');
+    if (!b) return;
+    state.selected = b.dataset.date;
+    state.cursor = parseISO(b.dataset.date);
+    state.view = 'month';
+    render();
+  });
+
+  // 面板快速添加
+  $('#quickAdd').addEventListener('submit', (e) => {
+    e.preventDefault();
+    const text = $('#quickText').value.trim();
+    if (!text) { $('#quickText').focus(); return; }
+    const task = sanitize({ id: uid(), title: text, date: state.selected, category: 'default', priority: 1 });
+    task.createdAt = task.updatedAt = new Date().toISOString();
+    store.upsert(task);
+    pushTask(task);
+    $('#quickText').value = '';
+    render();
+    $('#quickText').focus();
+    toast('已添加：' + task.title, '撤销', () => { store.remove(task.id); pushDelete(task.id); render(); }, 5000);
+  });
+  $('#panelClose').onclick = closePanel;
+  $('#panelGrab').onclick = closePanel;
+  $('#scrim').onclick = closePanel;
+  window.addEventListener('resize', debounce(layoutStage, 120));
+  window.addEventListener('orientationchange', () => setTimeout(layoutStage, 260));
+
+  // 编辑器
+  $('#taskForm').addEventListener('submit', (e) => { e.preventDefault(); saveEditor(); });
+  $('#taskClose').onclick = () => $('#taskDlg').close();
+  $('#taskCancel').onclick = () => $('#taskDlg').close();
+  $('#taskDlg').addEventListener('close', () => { if (returnFocus && returnFocus.focus) { try { returnFocus.focus(); } catch (_) {} } });
+  $('#taskDelete').onclick = () => {
+    const id = $('#fId').value;
+    if (!id) return;
+    $('#taskDlg').close();
+    deleteOcc(id + '@' + ($('#fDate').value || state.selected));
+  };
+  $('#fRepFreq').onchange = syncRepeatUi;
+
+  // 设置
+  $('#setClose').onclick = () => $('#setDlg').close();
+  $('#setDone').onclick = () => $('#setDlg').close();
+
+  // —— 云端同步 ——
+  $('#cloudBtn').onclick = openCloud;
+  $('#cloudClose').onclick = () => $('#cloudDlg').close();
+  $('#cloudDone').onclick = () => $('#cloudDlg').close();
+  $('#cloudSignUp').onclick = async () => {
+    saveCloudFields();
+    const email = ($('#cloudEmail').value || '').trim();
+    const pwd = $('#cloudPwd').value;
+    if (!cloudOn()) return cloudMsg('先把项目地址和公钥填上');
+    if (!email || !pwd) return cloudMsg('填一下邮箱和密码');
+    if (pwd.length < 6) return cloudMsg('密码至少 6 位');
+    cloudMsg('正在注册…');
+    try {
+      const r = await SB.signUp(email, pwd);
+      if (r.needConfirm) return cloudMsg('注册成功，但要去邮箱点一下确认链接，回来再点「登录并同步」。');
+      await finishCloudLogin();
+      cloudMsg('注册成功，已登录，数据已对齐');
+    } catch (e) { cloudMsg('注册失败：' + (e.message || e)); }
+  };
+  $('#cloudSignIn').onclick = async () => {
+    saveCloudFields();
+    const email = ($('#cloudEmail').value || '').trim();
+    const pwd = $('#cloudPwd').value;
+    if (!cloudOn()) return cloudMsg('先把项目地址和公钥填上');
+    if (!email || !pwd) return cloudMsg('填一下邮箱和密码');
+    cloudMsg('正在登录…');
+    try {
+      await SB.signIn(email, pwd);
+      await finishCloudLogin();
+      cloudMsg('已登录，数据已对齐');
+    } catch (e) { cloudMsg('登录失败：' + (e.message || e)); }
+  };
+  $('#cloudOut').onclick = () => {
+    SB.signOut();
+    sync.setStatus('', '本地');
+    cloudMsg('已退出登录。本机数据还在，重新登录后会再对齐。');
+    renderSettings();
+  };
+  $('#cloudClear').onclick = () => {
+    if (!confirm('清除云端配置？\n\n本机的任务不会删除，只是不再和云端同步。')) return;
+    SB.signOut();
+    store.settings.cloudUrl = '';
+    store.settings.cloudKey = '';
+    store.settings.cloudEmail = '';
+    store.saveSettings();
+    pushSbConfig();
+    const u = $('#cloudUrl'); if (u) u.value = '';
+    const k = $('#cloudKey'); if (k) k.value = '';
+    const p = $('#cloudPwd'); if (p) p.value = '';
+    cloudMsg('已清除云端配置');
+    sync.setStatus('', '本地');
+    renderSettings();
+  };
+  $('#setSyncUrl').addEventListener('change', () => {
+    store.settings.syncUrl = $('#setSyncUrl').value.trim().replace(/\/+$/, '');
+    store.saveSettings();
+    sync.ping();
+    renderSettings();
+  });
+  $('#setSyncBtn').onclick = async () => {
+    const url = ($('#setSyncUrl').value.trim() || '').replace(/\/+$/, '');
+    if (!url) { toast('请填写电脑上显示的地址，例如 http://192.168.1.8:8787'); return; }
+    store.settings.syncUrl = url;
+    store.saveSettings();
+    let remoteCount = null;
+    try {
+      const r = await fetch(url + '/api/hello', { cache: 'no-store', signal: AbortSignal.timeout(6000) });
+      remoteCount = (await r.json()).taskCount;
+    } catch (_) {}
+    if (remoteCount == null) { toast('连不上，检查地址和电脑上的服务'); sync.setStatus('off', '离线'); renderSettings(); return; }
+    let direction = 'merge';
+    if (remoteCount > 0 && store.tasks.length > 0) {
+      const ans = prompt(`电脑上已有 ${remoteCount} 条，这台设备上有 ${store.tasks.length} 条。\n\n输入 1 = 合并（推荐）\n输入 2 = 只用电脑上的\n输入 3 = 只用这台设备的`, '1');
+      if (ans === '2') direction = 'pull';
+      else if (ans === '3') direction = 'push';
+    } else if (remoteCount > 0) {
+      direction = 'pull';
+    } else {
+      direction = 'push';
+    }
+    const res = await sync.connect(url, direction);
+    if (res.ok) { toast('已连接，现在共 ' + store.tasks.length + ' 条任务'); render(); renderSettings(); }
+    else { toast(res.error || '连接失败'); renderSettings(); }
+  };
+  $('#setExport').onclick = exportJson;
+  $('#setImport').onclick = () => $('#importFile').click();
+  $('#importFile').onchange = async (e) => {
+    const f = e.target.files && e.target.files[0];
+    e.target.value = '';
+    if (!f) return;
+    try {
+      const data = JSON.parse(await f.text());
+      const res = store.importAll(data);
+      render(); renderSettings();
+      toast(`导入完成：新增 ${res.added} 条，更新 ${res.updated} 条`);
+      if (sync.base()) { for (const t of store.tasks) sync.pending.add(t.id); sync.flush(); }
+    } catch (err) { toast('导入失败：' + err.message); }
+  };
+  $('#setCats').onclick = openCatManager;
+  $('#setReset').onclick = async () => {
+    if (!confirm('清空所有数据？\n\n· 这台设备上的任务全部删除\n· 云端（或电脑上）同步的那份也会一起清空\n\n（建议先「导出」备份）')) return;
+    const keep = {
+      syncUrl: store.settings.syncUrl || '',
+      cloudUrl: store.settings.cloudUrl || '',
+      cloudKey: store.settings.cloudKey || '',
+      cloudEmail: store.settings.cloudEmail || ''
+    };
+    const keepSession = localStorage.getItem('cal.sb.session');
+    localStorage.setItem('cal.wipedAt', new Date().toISOString());
+    localStorage.removeItem(LS_DATA);
+    localStorage.removeItem(LS_SET);
+    localStorage.removeItem('cal.knownIds');
+    // 连接信息留着，才能立刻把「删除」同步出去
+    localStorage.setItem(LS_SET, JSON.stringify(keep));
+    if (keepSession) localStorage.setItem('cal.sb.session', keepSession);
+    Object.assign(store.settings, keep);
+    pushSbConfig();
+    if (sync.base()) {
+      try { await sync.fullSync(); } catch (_) {}
+    }
+    location.reload();
+  };
+
+  // 分类管理
+  $('#catClose').onclick = () => $('#catDlg').close();
+  $('#catDone').onclick = () => { $('#catDlg').close(); sync.pushProfile(); render(); };
+  $('#catAdd').onclick = addCategory;
+  $('#catNewName').addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); addCategory(); } });
+
+  // 键盘（桌面）
+  document.addEventListener('keydown', (e) => {
+    const tag = (e.target.tagName || '').toLowerCase();
+    if (tag === 'input' || tag === 'textarea' || tag === 'select' || e.target.isContentEditable) {
+      if (e.key === 'Escape' && state.panelOpen) closePanel();
+      return;
+    }
+    if (e.key === 'Escape') { if (state.panelOpen) closePanel(); return; }
+    if (e.metaKey || e.ctrlKey || e.altKey) return;
+    const k = e.key.toLowerCase();
+    if (k === 'n' || k === 'c') { e.preventDefault(); openEditor({ date: state.selected }); }
+    else if (k === 't') { e.preventDefault(); goToday(); }
+    else if (k === 'arrowleft') { e.preventDefault(); shift(-1); }
+    else if (k === 'arrowright') { e.preventDefault(); shift(1); }
+    else if (k === 'm') setView('month');
+    else if (k === 'w') setView('week');
+    else if (k === 'a') setView('agenda');
+    else if (k === 'y') setView('year');
+    else if (k === '/') { e.preventDefault(); $('#search').focus(); }
+  });
+
+  // 系统深色模式变化
+  const mq = window.matchMedia('(prefers-color-scheme: dark)');
+  const onScheme = () => { if ((store.settings.theme || 'auto') === 'auto') { applyTheme(); render(); } };
+  if (mq.addEventListener) mq.addEventListener('change', onScheme); else if (mq.addListener) mq.addListener(onScheme);
+
+  // 双击面板空白处 = 新建
+  dom.panelBody.addEventListener('dblclick', (e) => {
+    if (e.target.closest('[data-occ]') || e.target.closest('button')) return;
+    openEditor({ date: state.selected });
+  });
+
+  // 手机上左右滑动翻页
+  attachSwipe(dom.stage, (dir) => { shift(dir); });
+  attachSwipe($('#view-week'), (dir) => { shift(dir); });
+}
+
+/* 手势：水平滑动翻页。touchmove 里对横向手势 preventDefault，
+   否则手机浏览器会把它当成「后退 / 前进」手势，直接把页面翻走。 */
+function attachSwipe(node, onSwipe) {
+  if (!node) return;
+  let sx = 0, sy = 0, decided = null, fromItem = false, active = false;
+  node.addEventListener('touchstart', (e) => {
+    if (e.touches.length !== 1) { active = false; return; }
+    const t = e.touches[0];
+    sx = t.clientX; sy = t.clientY; decided = null; active = true;
+    fromItem = !!(e.target.closest('.chip, .arow, .check, button, input, select, textarea'));
+  }, { passive: true });
+  node.addEventListener('touchmove', (e) => {
+    if (!active || e.touches.length !== 1) return;
+    const t = e.touches[0];
+    const dx = t.clientX - sx, dy = t.clientY - sy;
+    if (!decided && (Math.abs(dx) > 10 || Math.abs(dy) > 10)) {
+      decided = Math.abs(dx) > Math.abs(dy) * 1.2 ? 'h' : 'v';
+    }
+    if (decided === 'h' && !fromItem && e.cancelable) {
+      e.preventDefault();
+      e.stopPropagation();
+    }
+  }, { passive: false });
+  const finish = (e) => {
+    if (!active) return;
+    active = false;
+    if (fromItem || decided !== 'h') { decided = null; return; }
+    const t = e.changedTouches[0];
+    const dx = t.clientX - sx, dy = t.clientY - sy;
+    decided = null;
+    if (Math.abs(dx) > 48 && Math.abs(dx) > Math.abs(dy) * 1.6) onSwipe(dx < 0 ? 1 : -1);
+  };
+  node.addEventListener('touchend', finish, { passive: true });
+  node.addEventListener('touchcancel', () => { active = false; decided = null; }, { passive: true });
+}
+
+function addCategory() {
+  const name = $('#catNewName').value.trim();
+  if (!name) return;
+  const colors = ['#2563eb', '#7c3aed', '#0d9488', '#16a34a', '#ea580c', '#db2777', '#0891b2', '#64748b'];
+  store.categories.push({
+    id: 'c' + Date.now().toString(36),
+    name: name.slice(0, 12),
+    color: colors[store.categories.length % colors.length]
+  });
+  $('#catNewName').value = '';
+  store.save(); renderCatManager(); render(); sync.pushProfile();
+}
+
+/* ---------------------------------------------------------------
+   11. 启动
+   --------------------------------------------------------------- */
+function firstRunTip() {
+  try { if (localStorage.getItem('cal.tipped')) return; } catch (_) { return; }
+  const isIOS = /iPad|iPhone|iPod/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+  const standalone = window.navigator.standalone === true || window.matchMedia('(display-mode: standalone)').matches;
+  if (isIOS && !standalone) {
+    setTimeout(() => toast('小提示：点下方「分享」→「添加到主屏幕」，就能像 App 一样用', null, null, 7000), 2200);
+    try { localStorage.setItem('cal.tipped', '1'); } catch (_) {}
+  }
+}
+
+async function init() {
+  store.load();
+  state.showDone = !!store.settings.showDone;
+  if (['month', 'week', 'agenda', 'year'].includes(store.settings.view)) state.view = store.settings.view;
+  const askNew = readUrl();
+  applyTheme();
+  cacheDom();
+  bindEvents();
+  $('#search').value = state.search;
+  render();
+
+  // config.js 里可以带一份默认的云端地址；设置页里填的优先
+  const defCfg = window.SB_CONFIG || {};
+  if (!store.settings.cloudUrl && defCfg.url) store.settings.cloudUrl = defCfg.url;
+  if (!store.settings.cloudKey && defCfg.key) store.settings.cloudKey = defCfg.key;
+  pushSbConfig();
+
+  // 只有在本机 / 局域网地址打开时，才把当前地址当成「电脑端同步」地址
+  const lanHost = /^(localhost|127\.0\.0\.1|\[::1\]|10\.|192\.168\.|172\.(1[6-9]|2\d|3[01])\.)$/.test(location.hostname)
+    || location.protocol === 'file:';
+  if (!cloudOn() && !store.settings.syncUrl && lanHost && /^https?:$/.test(location.protocol)) {
+    store.settings.syncUrl = location.origin;
+    store.saveSettings();
+  }
+
+  // 先把远端的数据拉下来，再决定要不要放示例任务
+  window.__LAN_URL__ = '';
+  const hadSync = !!sync.base();
+  if (hadSync) {
+    sync.setStatus('', '连接中');
+    await sync.fullSync();
+    if (!cloudOn() && !window.__LAN_URL__) {
+      fetch(sync.url('/api/hello'), { cache: 'no-store' }).then((r) => r.json())
+        .then((j) => { if (j && j.lan && j.lan[0]) window.__LAN_URL__ = j.lan[0]; }).catch(() => {});
+    }
+  } else {
+    sync.setStatus('', '本地');
+  }
+
+  // 第一次打开且完全没有数据（也不连服务器）时，给两条示例
+  if (!store.tasks.length && !hadSync && !localStorage.getItem('cal.seeded')) {
+    localStorage.setItem('cal.seeded', '1');
+    const t = new Date();
+    store.upsert(sanitize({ id: uid(), title: '点这里可以改日期、分类和重复', date: iso(t), category: 'work', priority: 1 }));
+    store.upsert(sanitize({ id: uid(), title: '这是一条明天的任务，点圆点可以勾掉', date: iso(addDays(t, 1)), category: 'life' }));
+    render();
+  }
+  sync.rememberIds();
+
+  startSyncLoop();
+  firstRunTip();
+  layoutStage();
+  window.addEventListener('load', () => setTimeout(layoutStage, 60));
+
+  requestAnimationFrame(() => {
+    const l = $('#loading');
+    if (l) { l.classList.add('hide'); setTimeout(() => l.remove(), 400); }
+  });
+  if (askNew) setTimeout(() => openEditor({ date: state.selected }), 300);
+
+  if ('serviceWorker' in navigator && location.protocol.startsWith('http')) {
+    navigator.serviceWorker.register('/sw.js').catch(() => {});
+  }
+  window.addEventListener('beforeinstallprompt', (e) => { e.preventDefault(); window.__deferredPrompt = e; });
+}
+
+document.addEventListener('DOMContentLoaded', init);
