@@ -776,12 +776,16 @@ function renderMonth() {
     layDots(slots.ev, 'ev');
     cell.__dots = groups;
     cell.appendChild(bands);
-    // 选中那天的右下角放一个填充柄：按住拖到别的日子上，等于把这一天刷过去
+    // 选中那天：右下角＝整天刷过去；左下角＝只刷「可自由利用的时间」
     if (ds === state.selected) {
       const fh = el('div', 'fillhand');
       fh.title = '按住拖到右边／左边，或上边／下边，把那几格刷成这一天';
       fh.setAttribute('aria-hidden', 'true');
       cell.appendChild(fh);
+      const ff = el('div', 'fillhand free');
+      ff.title = '按住拖到别的日子，只把这几天「可自由利用的时间」刷成这一天（任务不动）';
+      ff.setAttribute('aria-hidden', 'true');
+      cell.appendChild(ff);
     }
     if (list.length) {
       cell.title = list.map((o) => (o.task.time ? o.task.time + '　' : '') + o.title).join('\n');
@@ -1482,10 +1486,10 @@ function panelDayFree(ds) {
 
 /* ---------------------------------------------------------------
    6b. 拉动填充（像 Excel 的填充柄）
-   按住选中那天右下角的小方块拖到别的日子上，把这一天的
-   任务和「可自由利用的时间」一起复制过去
+   选中那天右下角的小方块：任务 +「可自由利用的时间」一起复制过去
+   选中那天左下角的小方块：只复制「可自由利用的时间」，任务不动
    --------------------------------------------------------------- */
-function startFill(fromDs, handle) {
+function startFill(fromDs, handle, kind) {
   const cells = Array.from(dom.monthGrid.querySelectorAll('.mcell'));
   const fromIdx = cells.findIndex((c) => c.dataset.date === fromDs);
   if (fromIdx < 0) return;
@@ -1553,7 +1557,10 @@ function startFill(fromDs, handle) {
     document.body.classList.remove('filling');
     box.remove();
     const targets = picked.map((i) => cells[i].dataset.date);
-    if (targets.length) brushFill(fromDs, targets);
+    if (targets.length) {
+      if (kind === 'free') freeFill(fromDs, targets);
+      else brushFill(fromDs, targets);
+    }
   };
   window.addEventListener('pointermove', onMove);
   window.addEventListener('pointerup', stop);
@@ -1639,6 +1646,31 @@ function brushFill(fromDs, targets) {
     ? `已清空 ${targets.length} 天`
     : `已刷到 ${targets.length} 天（${made.length} 条任务）`;
   toast(label, '撤销', undo, 7000);
+}
+
+/* 只刷「可自由利用的时间」：把那几天的上午／下午／晚上改成和这一天一样，任务一律不动。
+   这一天没填，就等于把那几天的可自由利用时间清掉。 */
+function freeFill(fromDs, targets) {
+  const note = dayNoteOf(fromDs);
+  const before = [];
+  for (const ds of targets) {
+    const prev = dayNoteOf(ds);
+    before.push({ ds, am: prev.am || '', pm: prev.pm || '', ev: prev.ev || '' });
+    saveDayNote(ds, 'am', note.am || '');
+    saveDayNote(ds, 'pm', note.pm || '');
+    saveDayNote(ds, 'ev', note.ev || '');
+  }
+  render();
+  const undo = () => {
+    for (const b of before) {
+      saveDayNote(b.ds, 'am', b.am);
+      saveDayNote(b.ds, 'pm', b.pm);
+      saveDayNote(b.ds, 'ev', b.ev);
+    }
+    render();
+  };
+  const empty = !note.am && !note.pm && !note.ev;
+  toast(empty ? `已清空 ${targets.length} 天的可自由利用时间` : `可自由利用的时间已刷到 ${targets.length} 天`, '撤销', undo, 7000);
 }
 
 function panelRow(o) {
@@ -2796,13 +2828,13 @@ function bindEvents() {
     if (cell) selectDay(cell.dataset.date);
   });
 
-  // 填充柄：按住选中那天右下角的小方块，拖到别的日子上就刷过去
+  // 填充柄：右下角＝整天刷过去，左下角＝只刷可自由利用的时间
   dom.monthGrid.addEventListener('pointerdown', (e) => {
     const handle = e.target.closest('.fillhand');
     if (!handle) return;
     e.preventDefault();
     e.stopPropagation();
-    startFill(state.selected, handle);
+    startFill(state.selected, handle, handle.classList.contains('free') ? 'free' : 'tasks');
   });
 
   // 本周清单
