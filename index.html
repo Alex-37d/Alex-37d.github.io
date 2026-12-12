@@ -275,7 +275,16 @@ svg.i{ display:inline-block; width:1.15em; height:1.15em; vertical-align:-.18em;
   opacity:.45; transition:opacity .12s, transform .12s; touch-action:none; z-index:3;
 }
 .mcell .fillhand:hover, .mcell .fillhand.drag{ opacity:1; transform:scale(1.15); }
-.mcell.fillpick{ outline:2px dashed var(--accent); outline-offset:-2px; background:var(--accent-soft); }
+.month-grid{ position:relative; }
+.fillbox{ position:absolute; z-index:4; pointer-events:none; display:none; }
+.fillbox svg{ display:block; width:100%; height:100%; overflow:visible; }
+.fillbox rect{
+  fill:color-mix(in srgb, var(--accent) 7%, transparent);
+  stroke:var(--accent); stroke-width:2; stroke-dasharray:6 4;
+  animation:ants .5s linear infinite;
+}
+@keyframes ants{ to{ stroke-dashoffset:-10; } }
+@media (prefers-reduced-motion: reduce){ .fillbox rect{ animation:none; } }
 body.filling{ cursor:crosshair; user-select:none; -webkit-user-select:none; }
 @media (max-width: 700px){ .mcell .fillhand{ width:14px; height:14px; right:2px; bottom:2px; } }
 .tpill{ font-size:11px; font-variant-numeric:tabular-nums; color:var(--text-2); background:var(--surface-3); border-radius:5px; padding:0 5px; white-space:nowrap; }

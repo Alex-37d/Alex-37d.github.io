@@ -540,7 +540,7 @@ function renderMonth() {
     // 选中那天的右下角放一个填充柄：按住拖到别的日子上，等于把这一天刷过去
     if (ds === state.selected) {
       const fh = el('div', 'fillhand');
-      fh.title = '拖到别的日子上，把这一天的任务和「可自由利用的时间」刷过去';
+      fh.title = '按住拖到右边／左边，或上边／下边，把那几格刷成这一天';
       fh.setAttribute('aria-hidden', 'true');
       cell.appendChild(fh);
     }
@@ -937,14 +937,53 @@ function startFill(fromDs, handle) {
   const cells = Array.from(dom.monthGrid.querySelectorAll('.mcell'));
   const fromIdx = cells.findIndex((c) => c.dataset.date === fromDs);
   if (fromIdx < 0) return;
-  const r0 = Math.floor(fromIdx / 7);
-  const c0 = fromIdx % 7;
-  let picked = [fromIdx];
+  const COLS = 7;
+  const r0 = Math.floor(fromIdx / COLS);
+  const c0 = fromIdx % COLS;
+  let picked = [];
 
   handle.classList.add('drag');
   document.body.classList.add('filling');
+
+  // Excel 那样的走马灯虚线框：只框住「要填进去」那几格，原来的那格不动
+  const box = el('div', 'fillbox');
+  box.innerHTML = '<svg aria-hidden="true"><rect rx="8"></rect></svg>';
+  dom.monthGrid.appendChild(box);
+  const rect = box.querySelector('rect');
   const paint = () => {
-    cells.forEach((c, i) => c.classList.toggle('fillpick', i !== fromIdx && picked.includes(i)));
+    if (!picked.length) { box.style.display = 'none'; return; }
+    const g = dom.monthGrid.getBoundingClientRect();
+    let l = Infinity, t = Infinity, r = -Infinity, b = -Infinity;
+    for (const i of picked) {
+      const cr = cells[i].getBoundingClientRect();
+      l = Math.min(l, cr.left); t = Math.min(t, cr.top);
+      r = Math.max(r, cr.right); b = Math.max(b, cr.bottom);
+    }
+    box.style.display = 'block';
+    box.style.left = (l - g.left) + 'px';
+    box.style.top = (t - g.top) + 'px';
+    box.style.width = (r - l) + 'px';
+    box.style.height = (b - t) + 'px';
+    rect.setAttribute('x', '1'); rect.setAttribute('y', '1');
+    rect.setAttribute('width', String(Math.max(0, r - l - 2)));
+    rect.setAttribute('height', String(Math.max(0, b - t - 2)));
+  };
+  const setPicked = (idx) => {
+    const r = Math.floor(idx / COLS);
+    const c = idx % COLS;
+    const dr = r - r0;
+    const dc = c - c0;
+    picked = [];
+    if (dr === 0 && dc === 0) { paint(); return; }
+    // 只朝一个方向走：左右一整行，或者上下一整列，斜着就按偏得多的那边算
+    if (Math.abs(dc) >= Math.abs(dr)) {
+      const step = dc > 0 ? 1 : -1;
+      for (let cc = c0 + step; cc >= 0 && cc < COLS && cc !== c + step; cc += step) picked.push(r0 * COLS + cc);
+    } else {
+      const step = dr > 0 ? 1 : -1;
+      for (let rr = r0 + step; rr >= 0 && rr < 6 && rr !== r + step; rr += step) picked.push(rr * COLS + c0);
+    }
+    paint();
   };
   const onMove = (ev) => {
     const el2 = document.elementFromPoint(ev.clientX, ev.clientY);
@@ -952,26 +991,21 @@ function startFill(fromDs, handle) {
     if (!cell) return;
     const idx = cells.indexOf(cell);
     if (idx < 0) return;
-    // 按日期先后取一段（不是矩形），拖到哪天就刷到哪天
-    const lo = Math.min(fromIdx, idx);
-    const hi = Math.max(fromIdx, idx);
-    picked = [];
-    for (let i = lo; i <= hi; i++) picked.push(i);
-    paint();
+    setPicked(idx);
   };
-  const onUp = () => {
+  const stop = () => {
     window.removeEventListener('pointermove', onMove);
-    window.removeEventListener('pointerup', onUp);
-    window.removeEventListener('pointercancel', onUp);
+    window.removeEventListener('pointerup', stop);
+    window.removeEventListener('pointercancel', stop);
     handle.classList.remove('drag');
     document.body.classList.remove('filling');
-    cells.forEach((c) => c.classList.remove('fillpick'));
-    const targets = picked.filter((i) => i !== fromIdx).map((i) => cells[i].dataset.date);
+    box.remove();
+    const targets = picked.map((i) => cells[i].dataset.date);
     if (targets.length) brushFill(fromDs, targets);
   };
   window.addEventListener('pointermove', onMove);
-  window.addEventListener('pointerup', onUp);
-  window.addEventListener('pointercancel', onUp);
+  window.addEventListener('pointerup', stop);
+  window.addEventListener('pointercancel', stop);
 }
 
 function brushFill(fromDs, targets) {
