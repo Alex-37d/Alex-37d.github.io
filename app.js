@@ -183,6 +183,7 @@ function sanitize(t) {
     : { freq: 'none', interval: 1, until: '' };
   return {
     id: t.id || uid(),
+    kind: t.kind === 'review' ? 'review' : 'plan',
     title: String(t.title || '未命名').slice(0, 200),
     notes: String(t.notes || '').slice(0, 5000),
     date: /^\d{4}-\d{2}-\d{2}$/.test(t.date || '') ? t.date : todayISO(),
@@ -233,6 +234,19 @@ function slotOf(task) {
   const s = (task && task.slot) || '';
   return /^(am|pm|ev)$/.test(s) ? s : 'day';
 }
+
+/* ---- 回顾表：同样分三格，但三格的含义换成回顾的三类 ---- */
+const RV_NAME = { am: '实际执行情况', pm: '反思', ev: '结构性调整', day: '未分类' };
+const RV_SHORT = { am: '实际执行', pm: '反思', ev: '结构性调整', day: '未分类' };
+const RV_COLOR = { am: '#0891b2', pm: '#d97706', ev: '#7c3aed', day: '#64748b' };
+const isReview = (t) => !!(t && t.kind === 'review');
+const inMode = (t) => isReview(t) === (state.mode === 'review');
+const slotName = (slot) => (state.mode === 'review' ? RV_NAME[slot] : SLOT_CN[slot]);
+function dotColor(t) {
+  return isReview(t) ? (RV_COLOR[slotOf(t)] || RV_COLOR.day) : store.cat(t.category).color;
+}
+const taskStyle = (t) => catStyle({ color: dotColor(t) });
+const taskPillName = (t) => (isReview(t) ? RV_SHORT[slotOf(t)] : store.cat(t.category).name);
 
 /** 这条任务在 dateISO 这天是否发生 */
 function occursOn(task, dateISO) {
@@ -291,6 +305,7 @@ function occInRange(fromISO, toISO, opts) {
   const list = [];
   const q = o.filter ? o.filter.toLowerCase() : '';
   for (const t of store.tasks) {
+    if (!inMode(t)) continue;
     if (q && !(t.title + ' ' + t.notes).toLowerCase().includes(q)) continue;
     for (const d of taskOccurrences(t, fromISO, toISO)) {
       const occ = makeOcc(t, d);
@@ -313,6 +328,7 @@ function cmpOcc(a, b) {
    --------------------------------------------------------------- */
 const state = {
   view: 'month',
+  mode: 'plan',        // plan = 计划表，review = 回顾表
   cursor: new Date(),
   selected: todayISO(),
   showDone: false,
@@ -324,6 +340,7 @@ function updateUrl() {
   const u = new URL(location.href);
   u.searchParams.set('view', state.view);
   u.searchParams.set('d', iso(state.cursor));
+  if (state.mode === 'review') u.searchParams.set('mode', 'review'); else u.searchParams.delete('mode');
   if (state.search) u.searchParams.set('q', state.search); else u.searchParams.delete('q');
   const next = u.pathname + u.search + u.hash;
   if (location.pathname + location.search + location.hash !== next) history.replaceState(null, '', next);
@@ -332,6 +349,7 @@ function readUrl() {
   const p = new URLSearchParams(location.search);
   const v = p.get('view');
   if (['month', 'week', 'agenda', 'year'].includes(v)) state.view = v;
+  if (p.get('mode') === 'review') state.mode = 'review';
   const d = p.get('d');
   if (/^\d{4}-\d{2}-\d{2}$/.test(d || '')) { state.cursor = parseISO(d); state.selected = d; }
   const q = p.get('q');
@@ -371,6 +389,8 @@ function cacheDom() {
 
 function render() {
   $$('.viewtabs button').forEach((b) => b.setAttribute('aria-selected', String(b.dataset.view === state.view)));
+  $$('.modetabs button').forEach((b) => b.setAttribute('aria-selected', String(b.dataset.mode === state.mode)));
+  document.body.dataset.mode = state.mode;
   [dom.viewMonth, dom.viewWeek, dom.viewAgenda, dom.viewYear, dom.viewSearch].forEach((v) => { v.hidden = true; });
   if (state.search.trim()) {
     dom.viewSearch.hidden = false; renderSearch();
@@ -444,7 +464,7 @@ function renderMonth() {
     for (const o of list) (slots[slotOf(o.task)] || slots.day).push(o);
     const mkDot = (o) => {
       const i2 = el('i', o.done ? 'dn' : '');
-      i2.style.setProperty('--dc', store.cat(o.category).color);
+      i2.style.setProperty('--dc', dotColor(o.task));
       return i2;
     };
 
@@ -469,7 +489,7 @@ function renderMonth() {
         dot.dataset.band = band;
         dot.style.left = '50%';
         dot.style.top = '50%';
-        dot.style.setProperty('--dc', store.cat(o.category).color);
+        dot.style.setProperty('--dc', dotColor(o.task));
         bands.appendChild(dot);
         groups[band].push(dot);
       });
@@ -620,10 +640,9 @@ function renderWeek() {
 
 /** 通用事项行：复选框 + 标题 + 分类/重复 */
 function rowFor(o) {
-  const cat = store.cat(o.category);
   const row = el('div', 'arow' + (o.done ? ' done' : ''));
   row.dataset.occ = o.key;
-  row.style.cssText = catStyle(cat);
+  row.style.cssText = taskStyle(o.task);
   const check = el('button', 'check');
   check.type = 'button';
   check.dataset.toggle = o.key;
@@ -641,12 +660,14 @@ function rowFor(o) {
     ttl.appendChild(flag);
   }
   const meta = el('div', 'meta');
-  if (o.task.time) {
-    meta.appendChild(el('span', 'tpill', o.task.time + (o.task.end ? '–' + o.task.end : '')));
-  } else if (slotOf(o.task) !== 'day') {
-    meta.appendChild(el('span', 'tpill', SLOT_CN[slotOf(o.task)]));
+  if (!isReview(o.task)) {
+    if (o.task.time) {
+      meta.appendChild(el('span', 'tpill', o.task.time + (o.task.end ? '–' + o.task.end : '')));
+    } else if (slotOf(o.task) !== 'day') {
+      meta.appendChild(el('span', 'tpill', slotName(slotOf(o.task))));
+    }
   }
-  const pill = el('span', 'cat-pill', cat.name);
+  const pill = el('span', 'cat-pill', taskPillName(o.task));
   meta.appendChild(pill);
   if (isRepeating(o.task)) {
     const b = el('span', 'badge-rep');
@@ -770,8 +791,8 @@ function renderSearch() {
       : esc(title);
     row.appendChild(tt);
     const cat = store.cat(o.category);
-    const pill = el('span', 'cat-pill', cat.name);
-    pill.style.cssText = catStyle(cat);
+    const pill = el('span', 'cat-pill', taskPillName(o.task));
+    pill.style.cssText = taskStyle(o.task);
     row.appendChild(pill);
     root.appendChild(row);
   }
@@ -796,7 +817,9 @@ function renderPanel() {
   const done = list.filter((o) => o.done);
 
   if (!list.length) {
-    body.innerHTML = `<div class="empty">${ico('cal')}<p>这天还没有安排<br>在下面输入框加一件事</p></div>`;
+    body.innerHTML = state.mode === 'review'
+      ? `<div class="empty">${ico('cal')}<p>这天还没有回顾<br>在下面输入框写一条</p></div>`
+      : `<div class="empty">${ico('cal')}<p>这天还没有安排<br>在下面输入框加一件事</p></div>`;
   } else {
     open.forEach((o) => body.appendChild(panelRow(o)));
     if (done.length) {
@@ -831,7 +854,7 @@ function renderPanel() {
 function panelRow(o) {
   const cat = store.cat(o.category);
   const item = el('div', 'pitem' + (o.done ? ' done' : ''));
-  item.style.cssText = catStyle(cat);
+  item.style.cssText = taskStyle(o.task);
   const check = el('button', 'check');
   check.type = 'button';
   check.dataset.toggle = o.key;
@@ -847,12 +870,14 @@ function panelRow(o) {
     body.appendChild(note);
   }
   const meta = el('div', 'meta');
-  if (o.task.time) {
-    meta.appendChild(el('span', 'tpill', o.task.time + (o.task.end ? '–' + o.task.end : '')));
-  } else if (slotOf(o.task) !== 'day') {
-    meta.appendChild(el('span', 'tpill', SLOT_CN[slotOf(o.task)]));
+  if (!isReview(o.task)) {
+    if (o.task.time) {
+      meta.appendChild(el('span', 'tpill', o.task.time + (o.task.end ? '–' + o.task.end : '')));
+    } else if (slotOf(o.task) !== 'day') {
+      meta.appendChild(el('span', 'tpill', slotName(slotOf(o.task))));
+    }
   }
-  const pill = el('span', 'cat-pill', cat.name);
+  const pill = el('span', 'cat-pill', taskPillName(o.task));
   meta.appendChild(pill);
   if (isRepeating(o.task)) {
     const b = el('span', 'badge-rep');
@@ -878,6 +903,16 @@ function panelRow(o) {
    6. 交互
    --------------------------------------------------------------- */
 function setView(v) { state.view = v; render(); }
+function setMode(m) {
+  if (m !== 'review') m = 'plan';
+  if (state.mode === m) return;
+  state.mode = m;
+  store.settings.mode = m;
+  store.saveSettings();
+  const d = $('#taskDlg');
+  if (d && d.open) d.close();
+  render();
+}
 function selectDay(ds) {
   state.selected = ds;
   const d = parseISO(ds);
@@ -991,16 +1026,25 @@ function openEditor(prefill) {
   const task = p.id ? store.get(p.id) : null;
   editingId = task ? task.id : null;
   returnFocus = document.activeElement;
-  $('#taskDlgTitle').textContent = task
+  // 回顾表里的条目是另一套：只有日期 + 三类（实际执行 / 反思 / 结构性调整）
+  const review = task ? isReview(task) : (state.mode === 'review');
+  $('#taskDlg').classList.toggle('review', review);
+  $('#taskDlgTitle').textContent = (task
     ? (isRepeating(task) && p.date && p.date !== task.date ? '编辑（整条重复）' : '编辑')
-    : '新建';
+    : '新建') + (review ? '回顾' : '');
+  $('#slotLabel').textContent = review ? '类别' : '时间段';
+  document.querySelector('label[for="slotAm"]').textContent = review ? '实际执行情况' : '早上';
+  document.querySelector('label[for="slotPm"]').textContent = review ? '反思' : '下午';
+  document.querySelector('label[for="slotEv"]').textContent = review ? '结构性调整' : '晚上';
+  document.querySelector('label[for="slotDay"]').textContent = '全天';
+  $('#fTitle').placeholder = review ? '例如：今天数学只做了一半' : '例如：给导师发周报';
   $('#taskDelete').hidden = !task;
   $('#fId').value = task ? task.id : '';
   $('#fTitle').value = task ? task.title : (p.title || '');
   $('#fDate').value = task ? task.date : (p.date || state.selected);
   $('#fTime').value = task ? task.time || '' : (p.time || '');
   $('#fEnd').value = task ? task.end || '' : (p.end || '');
-  setSlot(task ? slotOf(task) : (p.slot || (p.time ? slotOf({ time: p.time }) : 'day')));
+  setSlot(task ? slotOf(task) : (p.slot || (p.time ? slotOf({ time: p.time }) : (review ? 'am' : 'day'))));
   const pri = task ? task.priority : 1;
   $$('#fPri input').forEach((r) => { r.checked = Number(r.value) === pri; });
   const rep = task ? task.repeat : { freq: 'none', interval: 1, until: '' };
@@ -1030,6 +1074,10 @@ function syncSlotHint() {
   if (!box) return;
   const t = $('#fTime').value;
   const s = currentSlot();
+  if ($('#taskDlg').classList.contains('review')) {
+    box.textContent = '会放进月历格子的「' + RV_NAME[s] + '」那一格。';
+    return;
+  }
   if (t) {
     box.textContent = '会放进月历格子的「' + SLOT_CN[slotOf({ time: t })] + '」那一格。';
   } else if (s === 'day') {
@@ -1088,25 +1136,32 @@ function collectForm() {
   const old = store.get(id);
   const catInput = $('#fCat input:checked');
   const freq = $('#fRepFreq').value;
+  const review = $('#taskDlg').classList.contains('review');
   const task = sanitize({
     id,
+    kind: review ? 'review' : 'plan',
     title: $('#fTitle').value.trim() || '未命名',
     notes: $('#fNote').value,
     date: $('#fDate').value || todayISO(),
-    time: $('#fTime').value,
+    time: review ? '' : $('#fTime').value,
     slot: currentSlot(),
-    end: $('#fEnd').value,
-    category: catInput ? catInput.value : (store.settings.lastCat || 'self'),
-    priority: Number(($('#fPri input:checked') || {}).value) || 0,
-    repeat: { freq, interval: Number($('#fRepInt').value) || 1, until: freq === 'none' ? '' : ($('#fRepUntil').value || '') },
+    end: review ? '' : $('#fEnd').value,
+    category: catInput ? catInput.value : (old ? old.category : (store.settings.lastCat || 'self')),
+    priority: review ? 1 : (Number(($('#fPri input:checked') || {}).value) || 0),
+    repeat: review ? { freq: 'none', interval: 1, until: '' } : { freq, interval: Number($('#fRepInt').value) || 1, until: freq === 'none' ? '' : ($('#fRepUntil').value || '') },
     done: old ? old.done : false,
     doneAt: old ? old.doneAt : '',
     completedDates: old ? old.completedDates : [],
     createdAt: old ? old.createdAt : new Date().toISOString(),
     updatedAt: new Date().toISOString()
   });
-  store.settings.lastCat = task.category;
-  store.saveSettings();
+  if (!review) {
+    store.settings.lastCat = task.category;
+    store.saveSettings();
+  } else {
+    store.settings.lastReviewSlot = task.slot;
+    store.saveSettings();
+  }
   return task;
 }
 
@@ -1735,6 +1790,7 @@ function renderCatManager() {
    --------------------------------------------------------------- */
 function bindEvents() {
   $$('.viewtabs button').forEach((b) => b.addEventListener('click', () => setView(b.dataset.view)));
+  $$('.modetabs button').forEach((b) => b.addEventListener('click', () => setMode(b.dataset.mode)));
   $('#btnPrev').onclick = () => shift(-1);
   $('#btnNext').onclick = () => shift(1);
   $('#btnToday').onclick = goToday;
@@ -1823,7 +1879,8 @@ function bindEvents() {
     }
     const task = sanitize({
       id: uid(), title: text, date: state.selected, time,
-      category: store.settings.lastCat || 'self', priority: 1
+      kind: state.mode === 'review' ? 'review' : 'plan',
+      slot: state.mode === 'review' ? (store.settings.lastReviewSlot || 'am') : '',      category: store.settings.lastCat || 'self', priority: 1
     });
     task.createdAt = task.updatedAt = new Date().toISOString();
     store.upsert(task);
@@ -2034,6 +2091,8 @@ function bindEvents() {
     else if (k === 'w') setView('week');
     else if (k === 'a') setView('agenda');
     else if (k === 'y') setView('year');
+    else if (k === 'p') setMode('plan');
+    else if (k === 'r') setMode('review');
     else if (k === '/') { e.preventDefault(); $('#search').focus(); }
   });
 
@@ -2129,6 +2188,7 @@ async function init() {
   store.load();
   state.showDone = !!store.settings.showDone;
   if (['month', 'week', 'agenda', 'year'].includes(store.settings.view)) state.view = store.settings.view;
+  if (store.settings.mode === 'review') state.mode = 'review';
   const askNew = readUrl();
   applyTheme();
   cacheDom();

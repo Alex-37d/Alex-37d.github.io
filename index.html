@@ -141,6 +141,17 @@ svg.i{ display:inline-block; width:1.15em; height:1.15em; vertical-align:-.18em;
 .viewtabs button:hover{ color:var(--text); }
 .viewtabs button[aria-selected="true"]{ background:var(--surface); color:var(--text); box-shadow:var(--shadow-1); }
 
+/* 计划表 / 回顾表 切换 */
+.modetabs{ display:flex; background:var(--surface-3); border-radius:10px; padding:3px; gap:2px; }
+.modetabs button{
+  border:0; background:transparent; color:var(--text-2); padding:6px 12px; border-radius:8px;
+  font-size:13.5px; font-weight:600; cursor:pointer; transition:background .15s, color .15s, box-shadow .15s;
+  white-space:nowrap;
+}
+.modetabs button:hover{ color:var(--text); }
+.modetabs button[aria-selected="true"]{ background:var(--surface); color:var(--text); box-shadow:var(--shadow-1); }
+.modetabs button[data-mode="review"][aria-selected="true"]{ color:#a78bfa; }
+
 .i-btn{
   display:inline-flex; align-items:center; justify-content:center; gap:6px;
   min-width:38px; height:38px; padding:0 8px; border-radius:10px; border:1px solid transparent;
@@ -480,6 +491,8 @@ dialog::backdrop{ background:rgba(9,14,24,.5); -webkit-backdrop-filter:blur(2px)
 .seg input{ position:absolute; opacity:0; pointer-events:none; }
 .seg label{ flex:1; text-align:center; font-size:13px; font-weight:600; padding:10px 0; border-radius:9px; border:1.5px solid var(--line-strong); cursor:pointer; color:var(--text-2); transition:all .14s; }
 .seg input:checked + label{ border-color:var(--accent); background:var(--accent-soft); color:var(--accent); }
+#taskDlg.review .plan-only{ display:none; }
+#taskDlg.review #slotDay, #taskDlg.review label[for="slotDay"]{ display:none; }
 .dlg-list{ display:flex; flex-direction:column; gap:6px; }
 .setrow{ display:flex; align-items:center; gap:12px; padding:12px 0; border-bottom:1px solid var(--line); }
 .setrow:last-child{ border-bottom:0; }
@@ -584,6 +597,10 @@ dialog::backdrop{ background:rgba(9,14,24,.5); -webkit-backdrop-filter:blur(2px)
     <button role="tab" data-view="agenda" aria-selected="false" title="全部日程（A）">日程</button>
     <button role="tab" data-view="year" aria-selected="false" title="全年（Y）">年</button>
   </nav>
+  <nav class="modetabs" role="tablist" aria-label="计划表 / 回顾表">
+    <button role="tab" data-mode="plan" aria-selected="true" title="计划表（P）">计划</button>
+    <button role="tab" data-mode="review" aria-selected="false" title="回顾表（R）">回顾</button>
+  </nav>
   <button class="i-btn solid desk-add" id="btnAdd" hidden aria-label="新建任务">
     <svg class="i"><use href="#i-plus"/></svg><span style="font-size:13.5px;font-weight:650">新建</span>
   </button>
@@ -670,7 +687,7 @@ dialog::backdrop{ background:rgba(9,14,24,.5); -webkit-backdrop-filter:blur(2px)
         <input type="date" id="fDate" required>
       </div>
       <div class="field">
-        <label>时间段</label>
+        <label id="slotLabel">时间段</label>
         <div class="seg" id="fSlot">
           <input type="radio" name="fslot" id="slotAm" value="am"><label for="slotAm">早上</label>
           <input type="radio" name="fslot" id="slotPm" value="pm"><label for="slotPm">下午</label>
@@ -679,18 +696,18 @@ dialog::backdrop{ background:rgba(9,14,24,.5); -webkit-backdrop-filter:blur(2px)
         </div>
         <span class="hint" id="slotHint"></span>
       </div>
-      <div class="field">
+      <div class="field plan-only">
         <label for="fTime">具体几点（可留空）</label>
         <div class="row">
           <input type="time" id="fTime" aria-label="开始时间">
           <input type="time" id="fEnd" aria-label="结束时间">
         </div>
       </div>
-      <div class="field">
+      <div class="field plan-only">
         <label>分类</label>
         <div class="catgrid" id="fCat"></div>
       </div>
-      <div class="field">
+      <div class="field plan-only">
         <label>重要性</label>
         <div class="pri" id="fPri">
           <input type="radio" name="pri" id="pri0" value="0"><label for="pri0">低</label>
@@ -699,7 +716,7 @@ dialog::backdrop{ background:rgba(9,14,24,.5); -webkit-backdrop-filter:blur(2px)
           <input type="radio" name="pri" id="pri3" value="3"><label for="pri3">紧要</label>
         </div>
       </div>
-      <div class="field">
+      <div class="field plan-only">
         <label for="fRepFreq">重复</label>
         <div class="row">
           <select id="fRepFreq" aria-label="重复频率">

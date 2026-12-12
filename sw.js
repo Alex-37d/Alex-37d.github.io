@@ -4,7 +4,7 @@
    · 其他同源文件：网络优先，成功就顺手更新缓存
    · 跨域请求（Supabase 的 /rest/ /auth/ 等）：一律不管，直接放过
 */
-const VERSION = 'v20';
+const VERSION = 'v22';
 const CACHE = 'sched-' + VERSION;
 const SHELL = [
   '/',
