@@ -252,6 +252,39 @@ const taskPillName = (t) => (isReview(t) ? RV_SHORT[slotOf(t)] : store.cat(t.cat
 /* ---- 每天一条「可自由利用的时间」：上午 / 下午 / 晚上 ----
    存成一条 kind=daynote 的隐藏记录，这样能跟着云端同步，也不会出现在任务列表里 */
 const FREE_KEYS = [['am', '上午'], ['pm', '下午'], ['ev', '晚上']];
+/** 每段的默认起止（只有需要「从几点到几点」时才用得到） */
+const SLOT_SPAN = { am: ['07:30', '11:55'], pm: ['13:20', '17:55'], ev: ['18:30', '22:30'] };
+function toMin(t) {
+  const m = /^(\d{1,2}):(\d{2})$/.exec(String(t || '').trim());
+  return m ? Number(m[1]) * 60 + Number(m[2]) : -1;
+}
+function hhmm(min) {
+  const c = Math.max(0, Math.min(23 * 60 + 40, Math.round(min / 20) * 20));
+  return String(Math.floor(c / 60)).padStart(2, '0') + ':' + String(c % 60).padStart(2, '0');
+}
+/** 一段「可自由利用的时间」存成 "08:00-11:00"；老数据是纯文字（比如「3 小时」），原样保留 */
+function rangeOf(v) {
+  const m = /^(\d{1,2}:\d{2})\s*[-–—~至]\s*(\d{1,2}:\d{2})$/.exec(String(v || '').trim());
+  if (!m) return null;
+  const s = toMin(m[1]);
+  const e = toMin(m[2]);
+  if (s < 0 || e < 0 || e <= s) return null;
+  return { s: hhmm(s), e: hhmm(e), min: e - s };
+}
+/** 多少人看得懂的时长：3 小时 / 1 小时 20 分 / 40 分钟 */
+function durText(mins) {
+  if (!(mins > 0)) return '';
+  const h = Math.floor(mins / 60);
+  const m = mins % 60;
+  if (!h) return m + ' 分钟';
+  return m ? h + ' 小时 ' + m + ' 分' : h + ' 小时';
+}
+/** 这一段显示成什么：有时间段就显示时长，老数据原样显示 */
+function freeLabel(v) {
+  const r = rangeOf(v);
+  if (r) return durText(r.min);
+  return String(v || '').trim();
+}
 function dayNoteTask(ds) {
   let best = null;
   for (const t of store.tasks) {
@@ -900,31 +933,56 @@ function renderPanel() {
   }
 }
 
-/** 这一天「可自由利用的时间」：上午 / 下午 / 晚上 三个小输入框 */
+/** 这一天「可自由利用的时间」：上午 / 下午 / 晚上，每段用「从几点到几点」选，
+    选完自动算出这段有多长，显示在两个时间框后面 */
 function panelDayFree(ds) {
   const note = dayNoteOf(ds);
   const wrap = el('div', 'dayfree');
   wrap.appendChild(el('div', 'dfh', '可自由利用的时间'));
-  const grid = el('div', 'dfgrid');
   for (const pair of FREE_KEYS) {
     const key = pair[0];
     const label = pair[1];
-    const cell = el('div', 'dfcell');
-    cell.appendChild(el('span', 'dfl', label));
-    const inp = document.createElement('input');
-    inp.type = 'text';
-    inp.className = 'dfin';
-    inp.maxLength = 24;
-    inp.value = note[key] || '';
-    inp.placeholder = '例 3 小时';
-    inp.setAttribute('aria-label', label + '可自由利用的时间');
-    const save = debounce(() => saveDayNote(ds, key, inp.value), 500);
-    inp.addEventListener('input', save);
-    inp.addEventListener('change', () => saveDayNote(ds, key, inp.value));
-    cell.appendChild(inp);
-    grid.appendChild(cell);
+    const raw = String(note[key] || '').trim();
+    const r = rangeOf(raw);
+    const row = el('div', 'dfrow');
+    row.appendChild(el('span', 'dfl', label));
+    const timeBox = el('div', 'dftime');
+    const mkTime = (aria, val) => {
+      const inp = document.createElement('input');
+      inp.type = 'time';
+      inp.step = '1200';
+      inp.value = val;
+      inp.setAttribute('aria-label', label + aria);
+      return inp;
+    };
+    const from = mkTime('可自由利用的起始时间', r ? r.s : '');
+    const to = mkTime('可自由利用的结束时间', r ? r.e : '');
+    timeBox.appendChild(from);
+    timeBox.appendChild(el('span', 'dash', '–'));
+    timeBox.appendChild(to);
+    row.appendChild(timeBox);
+    const sum = el('span', 'dfsum', r ? durText(r.min) : raw);
+    row.appendChild(sum);
+
+    const commit = () => {
+      const a = from.value;
+      const b = to.value;
+      if (!a && !b) { sum.textContent = ''; saveDayNote(ds, key, ''); return; }
+      if (!a || !b) { sum.textContent = '另一头也要选'; saveDayNote(ds, key, ''); return; }
+      if (toMin(b) <= toMin(a)) { sum.textContent = '结束要晚于开始'; saveDayNote(ds, key, ''); return; }
+      const val = hhmm(toMin(a)) + '-' + hhmm(toMin(b));
+      const rr = rangeOf(val);
+      sum.textContent = rr ? durText(rr.min) : '';
+      saveDayNote(ds, key, val);
+    };
+    for (const inp of [from, to]) {
+      inp.addEventListener('change', () => {
+        if (inp.value) inp.value = hhmm(toMin(inp.value)); // 20 分钟一档
+        commit();
+      });
+    }
+    wrap.appendChild(row);
   }
-  wrap.appendChild(grid);
   return wrap;
 }
 
@@ -1333,15 +1391,16 @@ function syncFreeHint() {
   const val = (k) => String(note[k] || '').trim();
   const s = currentSlot();
   if (s === 'day') {
-    const parts = FREE_KEYS.filter((p) => val(p[0])).map((p) => p[1] + ' ' + val(p[0]));
+    const parts = FREE_KEYS.filter((p) => val(p[0])).map((p) => p[1] + ' ' + freeLabel(val(p[0])));
     if (!parts.length) { box.hidden = true; return; }
     box.textContent = '这天可自由利用：' + parts.join(' · ');
     box.hidden = false;
     return;
   }
   const v = val(s);
+  const r = rangeOf(v);
   box.textContent = v
-    ? '这天' + SLOT_CN[s] + '可自由利用：' + v
+    ? '这天' + SLOT_CN[s] + '可自由利用：' + (r ? durText(r.min) + '（' + r.s + '–' + r.e + '）' : v)
     : '这天' + SLOT_CN[s] + '还没填可自由利用的时间';
   box.hidden = false;
 }
