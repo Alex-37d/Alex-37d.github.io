@@ -453,8 +453,8 @@ function renderMonth() {
     // 早 / 午 / 晚 三段：两条斜线，一条从左下角连到右边中间，一条从左边中间连到右上角
     const bands = el('div', 'bands');
     bands.innerHTML = '<svg class="slv" viewBox="0 0 100 100" preserveAspectRatio="none" aria-hidden="true">'
-      + '<line x1="0" y1="67" x2="100" y2="27"></line>'
-      + '<line x1="0" y1="100" x2="100" y2="60"></line>'
+      + '<line x1="0" y1="67" x2="100" y2="17"></line>'
+      + '<line x1="0" y1="100" x2="100" y2="50"></line>'
       + '</svg>';
     for (const k of ['am', 'pm', 'ev']) {
       const band = el('div', 'band ' + k);
