@@ -1478,6 +1478,32 @@ function openSettings() { renderSettings(); const d = $('#setDlg'); if (!d.open)
 
 function cloudMsg(t) { const n = $('#cloudMsg'); if (n) n.textContent = t || ''; }
 
+/* 登录/注册正在进行时把按钮锁住：连点会把 Supabase 的限流触发掉，
+   之后就一直是失败，看起来像「不能重复登录」。 */
+let cloudBusy = false;
+async function cloudBusyRun(btn, text, fn) {
+  cloudBusy = true;
+  const label = btn ? btn.textContent : '';
+  if (btn) { btn.disabled = true; btn.textContent = text; }
+  try { await fn(); }
+  finally {
+    cloudBusy = false;
+    if (btn) { btn.disabled = false; btn.textContent = label; }
+  }
+}
+
+/* 把 Supabase 的英文报错翻成能看懂的一句 */
+function cloudFail(what, e) {
+  if (!e) return what + '失败';
+  const msg = e.message || String(e);
+  if (e.status === 429 || /rate limit|too many/i.test(msg)) return '试得太频繁了，Supabase 暂时不让试，等 1 分钟再点。';
+  if (e.net) return what + '失败：' + msg + '。手机流量有时连不上 supabase.co，换成 Wi-Fi 再试，或点「测试连接」看耗时。';
+  if (/invalid login credentials/i.test(msg)) return '邮箱或密码不对。';
+  if (/email not confirmed/i.test(msg)) return '这个邮箱还没验证，去邮箱点一下确认链接。';
+  if (/already registered|already exists/i.test(msg)) return '这个邮箱已经注册过了，直接点「登录并同步」。';
+  return what + '失败：' + msg;
+}
+
 function saveCloudFields() {
   const u = $('#cloudUrl'), k = $('#cloudKey');
   store.settings.cloudUrl = ((u && u.value) || '').trim().replace(/\/+$/, '');
@@ -1742,6 +1768,7 @@ function bindEvents() {
   $('#cloudClose').onclick = () => $('#cloudDlg').close();
   $('#cloudDone').onclick = () => $('#cloudDlg').close();
   $('#cloudSignUp').onclick = async () => {
+    if (cloudBusy) return cloudMsg('正在处理，稍等一下…');
     saveCloudFields();
     const email = ($('#cloudEmail').value || '').trim();
     const pwd = $('#cloudPwd').value;
@@ -1749,34 +1776,35 @@ function bindEvents() {
     if (!email || !pwd) return cloudMsg('填一下邮箱和密码');
     if (pwd.length < 6) return cloudMsg('密码至少 6 位');
     cloudMsg('正在注册…');
-    try {
-      const r = await SB.signUp(email, pwd);
-      if (r.needConfirm) return cloudMsg('注册成功，但要去邮箱点一下确认链接，回来再点「登录并同步」。');
-      await finishCloudLogin();
-      cloudMsg('注册成功，已登录，数据已对齐');
-    } catch (e) {
-      cloudMsg((e && e.net ? '注册失败：连不上云端，' + e.message : '注册失败：' + (e.message || e)));
-    }
+    await cloudBusyRun($('#cloudSignUp'), '注册中…', async () => {
+      try {
+        const r = await SB.signUp(email, pwd);
+        if (r.needConfirm) return cloudMsg('注册成功，但要去邮箱点一下确认链接，回来再点「登录并同步」。');
+        await finishCloudLogin();
+        cloudMsg('注册成功，已登录，数据已对齐');
+      } catch (e) {
+        cloudMsg(cloudFail('注册', e));
+      }
+    });
   };
   $('#cloudSignIn').onclick = async () => {
+    if (cloudBusy) return cloudMsg('正在登录，稍等一下…');
     saveCloudFields();
     const email = ($('#cloudEmail').value || '').trim();
     const pwd = $('#cloudPwd').value;
     if (!cloudOn()) return cloudMsg('先把项目地址和公钥填上');
     if (!email || !pwd) return cloudMsg('填一下邮箱和密码');
-    cloudMsg('正在登录…（第一次连可能慢，最多等 30 秒）');
+    cloudMsg('正在登录…（网络慢的话最多等 30 秒，会自动重试一次）');
     const t0 = Date.now();
-    try {
-      await SB.signIn(email, pwd);
-      await finishCloudLogin();
-      cloudMsg('已登录，数据已对齐（' + ((Date.now() - t0) / 1000).toFixed(1) + ' 秒）');
-    } catch (e) {
-      if (e && e.net) {
-        cloudMsg('连不上云端：' + e.message + '。多半是当前网络（4G/流量）到 supabase.co 不通，先连 Wi-Fi 再试，或点下面「测试连接」看耗时。');
-      } else {
-        cloudMsg('登录失败：' + (e.message || e));
+    await cloudBusyRun($('#cloudSignIn'), '登录中…', async () => {
+      try {
+        await SB.signIn(email, pwd);
+        await finishCloudLogin();
+        cloudMsg('已登录，数据已对齐（' + ((Date.now() - t0) / 1000).toFixed(1) + ' 秒）');
+      } catch (e) {
+        cloudMsg(cloudFail('登录', e));
       }
-    }
+    });
   };
   $('#cloudTest').onclick = async () => {
     saveCloudFields();

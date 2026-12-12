@@ -125,23 +125,33 @@
   }
 
   /* ---------- 续期 ---------- */
-  async function refresh() {
-    if (!session || !session.refresh_token) return false;
+  /* Supabase 每续期一次就会换一个新的 refresh_token，旧的立刻作废。
+     如果同时发出两个续期请求，第二个必然失败，会员状态就会被误清掉，
+     表现就是「刚登录过，一会儿又要重新登录」。所以同一时刻只允许一个续期。 */
+  let refreshing = null;
+
+  function doRefresh() {
     const old = session;
-    try {
-      const j = await call('/auth/v1/token?grant_type=refresh_token', {
-        method: 'POST',
-        body: { refresh_token: old.refresh_token }
-      });
+    return call('/auth/v1/token?grant_type=refresh_token', {
+      method: 'POST',
+      body: { refresh_token: old.refresh_token }
+    }).then((j) => {
       const s = normSession(j, old);
       if (!s) return false;
       writeSession(s);
       return true;
-    } catch (err) {
-      // 刷新令牌失效（被撤销 / 过期）→ 清掉，让用户重新登录
-      if (err && (err.status === 400 || err.status === 401)) writeSession(null);
+    }).catch((err) => {
+      // 令牌真的失效（被撤销 / 过期）才清掉；断网、超时不动它，下次还能续
+      if (err && !err.net && (err.status === 400 || err.status === 401)) writeSession(null);
       return false;
-    }
+    });
+  }
+
+  async function refresh() {
+    if (!session || !session.refresh_token) return false;
+    if (refreshing) return refreshing;
+    refreshing = doRefresh().then((ok) => { refreshing = null; return ok; }, (e) => { refreshing = null; throw e; });
+    return refreshing;
   }
 
   /* 确保手里有一个可用的 access_token */
@@ -201,7 +211,18 @@
   /* ---------- 数据接口 ---------- */
   async function rest(path, opts) {
     if (!(await ready())) throw new Error('还没有登录');
-    return call(path, Object.assign({}, opts, { token: session.access_token }));
+    try {
+      return await call(path, Object.assign({}, opts, { token: session.access_token }));
+    } catch (err) {
+      // 令牌刚好过期：换一个新的再试一次，别让用户看到「登录过期」
+      if (err && err.status === 401 && !err.net) {
+        session.expires_at = 0;
+        if (await refresh()) {
+          return call(path, Object.assign({}, opts, { token: session.access_token }));
+        }
+      }
+      throw err;
+    }
   }
 
   function whoami() {
