@@ -450,15 +450,15 @@ function renderMonth() {
     head.appendChild(allday);
     cell.appendChild(head);
 
-    // 每根斜线都从一个角出发、落在对边的中点：左下角→右边中点，右上角→左边中点
+    // 每根斜线都从一个角出发、落在对边的 4:6 处（比中点更陡）
     const bands = el('div', 'bands');
     bands.innerHTML = '<svg class="slv" viewBox="0 0 100 100" preserveAspectRatio="none" aria-hidden="true">'
-      + '<line x1="0" y1="100" x2="100" y2="50"></line>'
-      + '<line x1="100" y1="0" x2="0" y2="50"></line>'
+      + '<line x1="0" y1="100" x2="100" y2="40"></line>'
+      + '<line x1="100" y1="0" x2="0" y2="60"></line>'
       + '</svg>';
     // 圆点落在各自区域里，同一组顺着斜线错开
     const STEP_X = 11;
-    const STEP_Y = 5.5;
+    const STEP_Y = 6.6;
     const layDots = (arr, cx, cy) => {
       const list = arr.slice(0, 3);
       list.forEach((o, i) => {
@@ -470,9 +470,9 @@ function renderMonth() {
         bands.appendChild(dot);
       });
     };
-    layDots(slots.am, 34, 13);
+    layDots(slots.am, 34, 20);
     layDots(slots.pm, 50, 50);
-    layDots(slots.ev, 66, 87);
+    layDots(slots.ev, 66, 80);
     cell.appendChild(bands);
     if (list.length) {
       cell.title = list.map((o) => (o.task.time ? o.task.time + '　' : '') + o.title).join('\n');
