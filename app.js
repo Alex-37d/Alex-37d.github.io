@@ -1175,9 +1175,9 @@ function renderSearch() {
     return;
   }
   const shown = list.slice(0, 300);
-  let totalMin = 0;                       // 有自己时间的任务
-  let freeMin = 0;                        // 没填时间的，按那天的可自由利用的时间算（同一天只算一次）
-  const freeSeen = new Set();
+  let planSum = 0;                        // 真填了计划使用时间的
+  let autoSum = 0;                        // 没填的，按那天「可自由利用的时间」估的（同时段只算一次）
+  const autoSeen = new Set();
   for (const o of shown) {
     const row = el('div', 'srline' + (o.done ? ' done' : ''));
     row.dataset.occ = o.key;
@@ -1189,31 +1189,29 @@ function renderSearch() {
       ? esc(title.slice(0, idx)) + '<mark>' + esc(title.slice(idx, idx + q.length)) + '</mark>' + esc(title.slice(idx + q.length))
       : esc(title);
     row.appendChild(tt);
-    // 时间：任务自己填了就显示钟点；没填的，这里能给出来的只有「那天」有多少空闲，
-    // 不是这一项要花多久 —— 所以同一天只在第一条上写一次，后面的行不再重复
+    // 时间：自己填了就显示自己的；没填的就直接用那天「这一时段」的可自由利用的时间，
+    // 显示成和填了一样的一段钟点 + 时长
+    const mins = planMinutes(o.task);
     if (o.task.time) {
       row.appendChild(el('span', 'tpill', o.task.time + (o.task.end ? '–' + o.task.end : '')));
-    } else if (!freeSeen.has(o.date)) {
-      freeSeen.add(o.date);
-      const fr = freeRangesOf(o.date);
-      const fm = freeMinutesOf(o.date);
-      if (fr.length) {
-        if (fm) {
-          const dur = el('span', 'dur day', '这天空闲 ' + durText(fm));
-          dur.title = '这天可自由利用的时间合计（不是这一项要用的时间）';
-          row.appendChild(dur);
-          freeMin += fm;
-        }
-        const f = el('span', 'free', '（' + fr.join(' · ') + '）');
-        f.title = '这天可自由利用的时间段';
-        row.appendChild(f);
+      if (mins) {
+        planSum += mins;
+        row.appendChild(el('span', 'dur', durText(mins)));
       }
-    }
-    // 计划使用时间只显示结算出来的时长
-    const mins = planMinutes(o.task);
-    if (mins) {
-      totalMin += mins;
-      row.appendChild(el('span', 'dur', durText(mins)));
+    } else {
+      const slot = slotOf(o.task);
+      const fr = slot === 'day' ? null : freeRangeFor(o.date, slot);
+      if (fr) {
+        const tip = '没填计划使用时间，按这天' + SLOT_CN[slot] + '的可自由利用的时间算';
+        const pill = el('span', 'tpill', fr.s + '–' + fr.e);
+        const dur = el('span', 'dur', durText(fr.min));
+        pill.title = tip;
+        dur.title = tip;
+        row.appendChild(pill);
+        row.appendChild(dur);
+        const k = o.date + '|' + fr.s + '|' + fr.e;
+        if (!autoSeen.has(k)) { autoSeen.add(k); autoSum += fr.min; }
+      }
     }
     const pill = el('span', 'cat-pill', taskPillName(o.task));
     pill.style.cssText = taskStyle(o.task);
@@ -1228,16 +1226,16 @@ function renderSearch() {
     row.appendChild(el('span', 'tag', '远景'));
     root.appendChild(row);
   }
-  const sumMin = totalMin + freeMin;
+  const sumMin = planSum + autoSum;
   if (sumMin > 0) {
     const foot = el('div', 'srtotal');
     foot.appendChild(el('span', 'dt', '合计'));
     let desc = '这些任务的计划使用时间';
-    if (totalMin && freeMin) desc = '计划 ' + durText(totalMin) + ' ＋ 这天空闲 ' + durText(freeMin);
-    else if (freeMin) desc = '没填时间的按那天的空闲算（同一天只算一次）';
+    if (planSum && autoSum) desc = '计划 ' + durText(planSum) + ' ＋ 按空闲估 ' + durText(autoSum);
+    else if (autoSum) desc = '没填计划使用时间的，按那天的可自由利用的时间算';
     foot.appendChild(el('span', 'tt', desc));
     foot.appendChild(el('span', 'dur', durText(sumMin)));
-    if (freeMin) foot.title = '没填计划时间的登记项，按它那天的「可自由利用的时间」算进来；同一天只算一次。';
+    if (autoSum) foot.title = '没填计划使用时间的登记项，按它那天的「可自由利用的时间」算进来；同一时段的空闲只算一次。';
     root.appendChild(foot);
   }
 }
