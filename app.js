@@ -1249,6 +1249,7 @@ function renderSearch() {
    以一星期为刻度：竖线每周一根，只标周一那天的日期，
    两个周一之间的日子按比例分布；每条任务画成一条从起始到终止的横条。 */
 const VISION_WEEKS = 8;
+let visionRO = null;              // 窗口宽窄变了以后重新量一次条的宽度
 function renderVision() {
   const root = dom.viewVision;
   root.innerHTML = '';
@@ -1314,6 +1315,7 @@ function renderVision() {
   head.appendChild(axis);
   vis.appendChild(head);
 
+  const items = [];
   for (const sp of spans) {
     const row = el('div', 'vis-row');
     row.dataset.vision = sp.t.id;
@@ -1329,25 +1331,11 @@ function renderVision() {
     bar.style.left = x(sp.s) + '%';
     const w = ((daysBetween(sp.s, sp.e) + 1) / totalDays) * 100;
     bar.style.width = Math.max(0.8, w) + '%';
-    // 起点和终点直接写在条的两头：窄屏、左右滚动时也不会不知道它从哪天到哪天
-    const rightPct = x(sp.s) + Math.max(0.8, w);
-    if (w >= 11) {
-      bar.appendChild(el('i', 'vb-d s', fmtMD(sp.s)));
-      bar.appendChild(el('span', 'vb-t', sp.t.title));
-      bar.appendChild(el('i', 'vb-d e', fmtMD(sp.e)));
-    } else {
-      // 条太窄，日期写不进去：贴到条的旁边（快到右边界就贴左边，免得被切掉）
-      const mini = el('i', 'vis-mini', `${fmtMD(sp.s)}–${fmtMD(sp.e)}`);
-      if (rightPct > 86) {
-        mini.classList.add('left');
-        mini.style.right = (100 - x(sp.s)) + '%';
-      } else {
-        mini.style.left = rightPct + '%';
-      }
-      track.appendChild(mini);
-    }
     bar.title = `${sp.t.title}\n${fmtMD(sp.s)} – ${fmtMD(sp.e)} · ${daysBetween(sp.s, sp.e) + 1} 天`;
+    const mini = el('i', 'vis-mini');
+    mini.hidden = true;
     track.appendChild(bar);
+    track.appendChild(mini);
     if (today >= startISO && today <= endISO) {
       const now = el('i', 'vnow');
       now.style.left = x(today) + '%';
@@ -1356,9 +1344,45 @@ function renderVision() {
     row.appendChild(name);
     row.appendChild(track);
     vis.appendChild(row);
+    items.push({ bar, mini, sp, w });
   }
   scroller.appendChild(vis);
   root.appendChild(scroller);
+
+  /* 条够宽的：起止日期写在两头，名字放中间；
+     条窄的：日期挪到条外面，条里专心写名字（写不下就省略号），别让条空着。 */
+  const paintBars = () => {
+    for (const it of items) {
+      const bw = it.bar.getBoundingClientRect().width;
+      const sTxt = fmtMD(it.sp.s), eTxt = fmtMD(it.sp.e);
+      it.bar.innerHTML = '';
+      if (bw >= 150) {
+        it.bar.appendChild(el('i', 'vb-d s', sTxt));
+        it.bar.appendChild(el('span', 'vb-t', it.sp.t.title));
+        it.bar.appendChild(el('i', 'vb-d e', eTxt));
+        it.mini.hidden = true;
+        continue;
+      }
+      if (bw >= 34) it.bar.appendChild(el('span', 'vb-t', it.sp.t.title));
+      it.mini.textContent = sTxt + '–' + eTxt;
+      it.mini.hidden = false;
+      const rightPct = x(it.sp.s) + Math.max(0.8, it.w);
+      if (rightPct > 86) {
+        it.mini.classList.add('left');
+        it.mini.style.left = '';
+        it.mini.style.right = (100 - x(it.sp.s)) + '%';
+      } else {
+        it.mini.classList.remove('left');
+        it.mini.style.right = '';
+        it.mini.style.left = rightPct + '%';
+      }
+    }
+  };
+  paintBars();
+  // 窗口再宽再窄的时候（拖窗口、转屏）重新量一次
+  if (visionRO) visionRO.disconnect();
+  visionRO = new ResizeObserver(paintBars);
+  visionRO.observe(vis);
 }
 
 /* ---------- 当日面板 ---------- */
