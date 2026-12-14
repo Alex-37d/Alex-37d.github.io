@@ -388,8 +388,8 @@ function planMinutes(task) {
 }
 
 /** 列表里一条事项显示用的时间与时长：
-    填了「计划使用时间」就用自己的；没填就按那天这一格「可自由利用的时间」算（和搜索里一致）。
-    返回 { pill, dur, tip }；没有可显示的时间就返回 null。 */
+    填了「计划使用时间」就用自己的；没填就按那天这一格「可自由利用的时间」算，
+    连起止钟点一起显示（和搜索里一致）。返回 { pill, dur, tip }；没有可显示的时间就返回 null。 */
 function timeInfoOf(o) {
   const t = o && o.task;
   if (!t || isReview(t) || isVision(t)) return null;
@@ -412,9 +412,16 @@ function timeInfoOf(o) {
     };
   }
   const fr = freeRangeFor(o.date, slot);
-  if (!fr) return null;
+  if (!fr) {
+    return {
+      pill: SLOT_CN[slot],
+      dur: '',
+      tip: '这天' + SLOT_CN[slot] + '还没填「可自由利用的时间」，填了才会自动算出时长'
+    };
+  }
+  // 没填计划使用时间的，直接用这天这一格空闲的起止时间，和填了的一样显示
   return {
-    pill: SLOT_CN[slot],
+    pill: fr.s + '–' + fr.e,
     dur: durText(fr.min),
     tip: '没填计划使用时间，按这天' + SLOT_CN[slot] + '的可自由利用的时间算（' + fr.s + '–' + fr.e + '）'
   };
