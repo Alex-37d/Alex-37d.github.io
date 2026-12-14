@@ -387,6 +387,39 @@ function planMinutes(task) {
   return a >= 0 && b > a ? b - a : 0;
 }
 
+/** 列表里一条事项显示用的时间与时长：
+    填了「计划使用时间」就用自己的；没填就按那天这一格「可自由利用的时间」算（和搜索里一致）。
+    返回 { pill, dur, tip }；没有可显示的时间就返回 null。 */
+function timeInfoOf(o) {
+  const t = o && o.task;
+  if (!t || isReview(t) || isVision(t)) return null;
+  if (t.time) {
+    const mins = planMinutes(t);
+    return {
+      pill: t.time + (t.end ? '–' + t.end : ''),
+      dur: mins ? durText(mins) : '',
+      tip: mins ? '计划使用时间 ' + durText(mins) : ''
+    };
+  }
+  const slot = slotOf(t);
+  if (slot === 'day') {
+    const total = freeMinutesOf(o.date);
+    if (!total) return null;
+    return {
+      pill: '全天',
+      dur: durText(total),
+      tip: '没填计划使用时间，按这天的可自由利用的时间合计'
+    };
+  }
+  const fr = freeRangeFor(o.date, slot);
+  if (!fr) return null;
+  return {
+    pill: SLOT_CN[slot],
+    dur: durText(fr.min),
+    tip: '没填计划使用时间，按这天' + SLOT_CN[slot] + '的可自由利用的时间算（' + fr.s + '–' + fr.e + '）'
+  };
+}
+
 /* ---- 计划使用时间：对话框里那两个「时:分」下拉 ---- */
 const PLAN_HOURS = (() => {
   const a = [];
@@ -951,10 +984,16 @@ function rowFor(o) {
   }
   const meta = el('div', 'meta');
   if (!isReview(o.task)) {
-    if (o.task.time) {
-      meta.appendChild(el('span', 'tpill', o.task.time + (o.task.end ? '–' + o.task.end : '')));
-    } else if (slotOf(o.task) !== 'day') {
-      meta.appendChild(el('span', 'tpill', slotName(slotOf(o.task))));
+    const ti = timeInfoOf(o);
+    if (ti) {
+      const tp = el('span', 'tpill', ti.pill);
+      if (ti.tip) tp.title = ti.tip;
+      meta.appendChild(tp);
+      if (ti.dur) {
+        const dd = el('span', 'dur', ti.dur);
+        if (ti.tip) dd.title = ti.tip;
+        meta.appendChild(dd);
+      }
     }
   }
   const pill = el('span', 'cat-pill', taskPillName(o.task));
@@ -1762,10 +1801,16 @@ function panelRow(o) {
   }
   const meta = el('div', 'meta');
   if (!isReview(o.task)) {
-    if (o.task.time) {
-      meta.appendChild(el('span', 'tpill', o.task.time + (o.task.end ? '–' + o.task.end : '')));
-    } else if (slotOf(o.task) !== 'day') {
-      meta.appendChild(el('span', 'tpill', slotName(slotOf(o.task))));
+    const ti = timeInfoOf(o);
+    if (ti) {
+      const tp = el('span', 'tpill', ti.pill);
+      if (ti.tip) tp.title = ti.tip;
+      meta.appendChild(tp);
+      if (ti.dur) {
+        const dd = el('span', 'dur', ti.dur);
+        if (ti.tip) dd.title = ti.tip;
+        meta.appendChild(dd);
+      }
     }
   }
   const pill = el('span', 'cat-pill', taskPillName(o.task));
